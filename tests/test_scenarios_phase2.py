@@ -441,6 +441,13 @@ def test_scenario_27_ffmpeg_reconnect_options_only_for_urls(test_radio):
         factory.create_ffmpeg_source("https://audio.stream/live.mp3")
         _, kwargs_http = mock_audio.call_args
         assert "-reconnect 1" in kwargs_http.get("before_options", "")
+        assert "-reconnect_at_eof 1" in kwargs_http.get("before_options", "")
+
+        # HLS (.m3u8) URL must not pass -reconnect_at_eof 1 (causes EOF loop on playlist)
+        factory.create_ffmpeg_source("https://playback.media-streaming.soundcloud.cloud/abc/playlist.m3u8?token=1")
+        _, kwargs_hls = mock_audio.call_args
+        assert "-reconnect 1" in kwargs_hls.get("before_options", "")
+        assert "-reconnect_at_eof" not in kwargs_hls.get("before_options", "")
 
 
 @pytest.mark.asyncio

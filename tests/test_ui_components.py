@@ -69,3 +69,19 @@ def test_get_feedback_warning(test_radio):
 def test_get_feedback_success(test_radio):
     fb = get_feedback("weblink_added")
     assert str(Icons.SUCCESS) in fb
+
+
+def test_get_feedback_uses_updated_icons_after_setup(test_radio):
+    from ui.icons import DefaultConfig
+
+    custom_config = type(
+        "CustomConfig",
+        (),
+        {"emojis": {"HEADPHONES": "<:custom_hp:123456789>", "SYNC": "<a:custom_sync:987654321>"}},
+    )()
+    try:
+        Icons.setup(custom_config)
+        assert "<:custom_hp:123456789>" in get_feedback("now_playing")
+        assert "<a:custom_sync:987654321>" in get_feedback("system_sync")
+    finally:
+        Icons.setup(DefaultConfig())

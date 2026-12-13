@@ -1,5 +1,6 @@
 import asyncio
 import os
+import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -64,17 +65,22 @@ class AudioSourceFactory:
             return None
         return source_path
 
-    def create_ffmpeg_source(self, source_path: str, song: Song | None = None, 
+    def create_ffmpeg_source(self, source_path: str, song: Song | None = None,
                              track_start_offset: float = 0.0, volume: float = 0.5) -> discord.FFmpegOpusAudio:
         """Creates a configured FFmpegOpusAudio source with headers and options."""
         is_url = source_path.startswith("http")
+        source_lower = source_path.lower()
+        is_hls = is_url and (".m3u8" in source_lower or "/hls" in source_lower)
         reconnect_opts = self.config.ffmpeg_reconnect_options if is_url else ""
+        if is_hls and reconnect_opts:
+            # -reconnect_at_eof 1 causes FFmpeg to loop at the end of finite .m3u8 playlists instead of decoding audio.
+            reconnect_opts = re.sub(r"(?:^|\s)-reconnect_at_eof\s+\S+", "", reconnect_opts).strip()
         user_agent = self.config.user_agent if is_url else ""
-        
+
         before_opts_list = ["-nostdin"]
         if track_start_offset > 0:
             before_opts_list.append(f"-ss {track_start_offset}")
-             
+
         if is_url:
             ua = None
             if song and song.http_headers and "User-Agent" in song.http_headers:
@@ -87,26 +93,34 @@ class AudioSourceFactory:
                 before_opts_list.append(f'-user_agent "{safe_ua}"')
             if reconnect_opts:
                 before_opts_list.append(reconnect_opts)
-            
-            is_soundcloud = "soundcloud.com" in source_path or (song and song.webpage_url and "soundcloud.com" in song.webpage_url)
+
+            is_soundcloud = "soundcloud.com" in source_lower or (song and song.webpage_url and "soundcloud.com" in song.webpage_url.lower())
             if is_soundcloud:
                 before_opts_list.append("-headers \"Referer: https://soundcloud.com/\"")
                 before_opts_list.append("-allowed_extensions ALL")
-                
+
             before_opts_list.extend(["-analyzeduration 0", "-probesize 32k"])
-        
+
         before_opts = " ".join(before_opts_list)
         safe_volume = max(0.0, float(volume if volume is not None else 0.5))
         filter_arg = f'-filter:a "volume={safe_volume}" ' if abs(safe_volume - 1.0) > 1e-6 else ""
-        options = f'-vn {filter_arg}-c:a libopus -b:a {self.config.audio_bitrate} -ar 48000 -ac 2 -f opus -threads 2'
+        options = f"-vn {filter_arg}-threads 2"
+
+        raw_bitrate = str(self.config.audio_bitrate or "128").strip().rstrip("kK")
+        try:
+            bitrate_kbps = max(16, int(raw_bitrate))
+        except ValueError:
+            bitrate_kbps = 128
+
         log.debug(
             f"[PLAYER] Creating FFmpeg source for '{song.title if song else source_path}': "
-            f"before_options={before_opts!r}, options={options!r}"
+            f"before_options={before_opts!r}, options={options!r}, bitrate={bitrate_kbps}k"
         )
 
         return discord.FFmpegOpusAudio(
             source_path,
             executable=self.config.ffmpeg_path,
+            bitrate=bitrate_kbps,
             before_options=before_opts,
             options=options
         )

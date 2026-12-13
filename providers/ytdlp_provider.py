@@ -34,7 +34,6 @@ class YTDLPProvider(MusicProvider):
             "--ignore-errors",
             "--no-check-certificates",
             "--no-update",
-            "--extractor-args", "youtube:player_client=android,web",
             "--user-agent", self.user_agent,
         ]
         self._subprocess_backend = YTDLPSubprocessBackend(self._exec_cmd, self.common_args)
@@ -65,7 +64,6 @@ class YTDLPProvider(MusicProvider):
             "no_warnings": True,
             "nocheckcertificate": True,
             "socket_timeout": 10,
-            "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
             "http_headers": {
                 "User-Agent": self.user_agent,
                 "Referer": referer,
