@@ -35,6 +35,7 @@ class UIManager:
             bot=self.bot,
             config=self.config,
             update_callback=self.update_now_playing,
+            command_service=getattr(self.bot, "command_service", None),
         )
 
         # Initialize sub-systems
@@ -44,6 +45,8 @@ class UIManager:
         self, song: Song | None, force_channel_id: int | None = None, force_cleanup: bool = False
     ):
         """Public entry point for UI updates with coalescing so rapid bursts merge into the latest state."""
+        if song is not None and not isinstance(song, Song):
+            raise TypeError(f"update_now_playing expects Song | None, got {type(song).__name__}")
         if self._ui_lock.locked():
             self._pending_args = (
                 song,
@@ -69,8 +72,8 @@ class UIManager:
     ):
         """Internal UI rendering logic."""
         try:
-            if isinstance(song, dict):
-                song = None
+            if song is not None and not isinstance(song, Song):
+                raise TypeError(f"UIManager expects Song | None, got {type(song).__name__}")
 
             has_no_song = song is None or not song.path
             show_player = bool(not has_no_song or self.radio.voice_channel_id)
@@ -78,8 +81,8 @@ class UIManager:
             if not self.bot or self.bot.is_closed():
                 return
 
-            # 1. Presence & Channel Status Updates (with deduplication)
-            await self.presence.update(song, force_channel_id=force_channel_id)
+            # 1. Schedule Presence & Channel Status Updates off _ui_lock so REST rate limits never stall embeds
+            self.presence.schedule(song, force_channel_id=force_channel_id)
 
             channel = self.bot.get_channel(self.config.radio_text_channel_id)
             if not channel:
@@ -89,11 +92,11 @@ class UIManager:
                     log.error(f"UI Manager could not find radio channel {self.config.radio_text_channel_id}: {e}")
                     return
 
-            # 2. Handle Station Message (Header, diff-checked to skip redundant edits)
-            await self._render_station_message(channel)
-
-            # 3. Handle Player Message (Centerpiece)
-            await self._render_player_message(channel, song, show_player)
+            # 2 & 3. Render Station Header and Player Message concurrently
+            await asyncio.gather(
+                self._render_station_message(channel),
+                self._render_player_message(channel, song, show_player),
+            )
 
             # 4. Schedule non-blocking stray message cleanup outside _ui_lock
             self.cleaner.schedule(channel, force=force_cleanup or not show_player)
@@ -145,11 +148,7 @@ class UIManager:
             self.radio.station_message = await channel.send(view=view)
 
         self._last_station_sig = station_sig
-        em = self.radio.embed_manager
-        if hasattr(em, "save_message_id_async"):
-            await em.save_message_id_async("station", self.radio.station_message.id)
-        else:
-            em.save_message_id("station", self.radio.station_message.id)
+        await self.radio.embed_manager.save_message_id_async("station", self.radio.station_message.id)
 
     def _compute_player_signature(self, song: Song | None) -> tuple:
         active_song = song or self.radio.current_song
@@ -193,11 +192,7 @@ class UIManager:
                 if m and bot_user and m.author.id == bot_user.id:
                     await safe_delete_message(m)
 
-            em = self.radio.embed_manager
-            if hasattr(em, "save_message_id_async"):
-                await em.save_message_id_async("player", None)
-            else:
-                em.save_message_id("player", None)
+            await self.radio.embed_manager.save_message_id_async("player", None)
             return
 
         if not self.radio.now_playing_message:
@@ -226,11 +221,7 @@ class UIManager:
             self.radio.now_playing_message = await channel.send(view=player_view)
 
         self._last_player_sig = player_sig
-        em = self.radio.embed_manager
-        if hasattr(em, "save_message_id_async"):
-            await em.save_message_id_async("player", self.radio.now_playing_message.id)
-        else:
-            em.save_message_id("player", self.radio.now_playing_message.id)
+        await self.radio.embed_manager.save_message_id_async("player", self.radio.now_playing_message.id)
 
     async def update_progress(self):
         """Lightweight progress-only tick that skips station, presence, and channel cleanup work."""
@@ -259,11 +250,7 @@ class UIManager:
             self._last_player_sig = None
             self.presence.reset_voice_status_cache()
 
-            em = self.radio.embed_manager
-            if hasattr(em, "clear_message_ids_async"):
-                await em.clear_message_ids_async("player", "station", "search")
-            else:
-                em.clear_message_ids("player", "station", "search")
+            await self.radio.embed_manager.clear_message_ids_async("player", "station", "search")
 
             await self._update_ui_internal(self.radio.current_song, force_cleanup=True)
 

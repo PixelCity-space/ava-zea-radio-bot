@@ -3,10 +3,13 @@ Interactive Discord UI buttons for playlist, queue, favorites, and history manip
 """
 
 
+import asyncio
+
 import discord
 
 from core.actions import RadioAction, RadioState
 from core.models import Song
+from services.command_service import CommandService
 from ui.feedback import get_feedback
 from ui.i18n import t
 from ui.icons import Icons
@@ -55,8 +58,10 @@ class FavoriteListButton(discord.ui.Button):
                 await self.view.refresh_view(interaction)
             else:
                 await interaction.edit_original_response(view=self.view)
+        except discord.NotFound:
+            log.debug("[UI] Favorite refresh skipped: message/interaction not found.")
         except Exception as e:
-            log.debug(f"[UI] Favorite refresh failed: {e}")
+            log.warning(f"[UI] Favorite refresh failed: {e}", exc_info=True)
 
         key = "added_to_fav" if will_be_added else "removed_from_fav"
         await respond(interaction, get_feedback(key), delete_after=self.radio.config.notification_timeout)
@@ -90,12 +95,13 @@ class LibraryButton(discord.ui.Button):
     @handle_ui_error
     async def callback(self, interaction: discord.Interaction):
         from ui.views.favorites import FavoritesView  # noqa: PLC0415
-        view = FavoritesView(self.radio, interaction.user.id)
+        favs = await asyncio.to_thread(self.radio.fav_manager.get_favorites, interaction.user.id)
+        view = FavoritesView(self.radio, interaction.user.id, data_list=favs)
         await interaction.response.send_message(view=view, ephemeral=True)
 
 class AddAllFavoritesButton(discord.ui.Button):
     """Button to enqueue all tracks from user's favorites into the playback queue."""
-    def __init__(self, radio, songs: list[Song]):
+    def __init__(self, radio, songs: list[Song], command_service: CommandService | None = None):
         super().__init__(
             label=t("add_all_to_queue"),
             emoji=Icons.QUEUE,
@@ -103,11 +109,12 @@ class AddAllFavoritesButton(discord.ui.Button):
         )
         self.radio = radio
         self.songs = songs
+        self.command_service = command_service or CommandService(radio)
 
     @handle_ui_error
     async def callback(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
-        res = self.radio.command_service.enqueue_songs(interaction.user, self.songs)
+        res = self.command_service.enqueue_songs(interaction.user, self.songs)
         await respond(interaction, res.feedback, delete_after=self.radio.config.notification_timeout)
 
 class ClearFavoritesButton(discord.ui.Button):
@@ -146,22 +153,24 @@ class HistoryButton(discord.ui.Button):
     @handle_ui_error
     async def callback(self, interaction: discord.Interaction):
         from ui.views.history import HistoryView  # noqa: PLC0415
-        view = HistoryView(self.radio, user=interaction.user)
+        hist = await asyncio.to_thread(lambda: self.radio.history)
+        view = HistoryView(self.radio, user=interaction.user, data_list=hist)
         await interaction.response.send_message(view=view, ephemeral=True)
 
 class ClearHistoryButton(discord.ui.Button):
     """Button to purge the playback history log (Admin only)."""
-    def __init__(self, radio):
+    def __init__(self, radio, command_service: CommandService | None = None):
         super().__init__(
             label=t("clear_history_label"), 
             emoji=Icons.SWEEP, 
             style=discord.ButtonStyle.secondary
         )
         self.radio = radio
+        self.command_service = command_service or CommandService(radio)
 
     @handle_ui_error
     async def callback(self, interaction: discord.Interaction):
-        res = self.radio.command_service.clear_history(interaction.user)
+        res = self.command_service.clear_history(interaction.user)
         if not res.success:
             await respond(interaction, res.feedback, delete_after=self.radio.config.notification_timeout)
             return

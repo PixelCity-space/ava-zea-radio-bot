@@ -212,21 +212,39 @@ class FavoriteToggleButton(discord.ui.Button):
     async def callback(self, interaction: discord.Interaction):
         if not self.song:
             return
-            
-        added = self.radio.fav_manager.toggle_favorite(interaction.user.id, self.song)
+
+        outcome = self.radio.fav_manager.toggle_favorite_result(interaction.user.id, self.song)
+        if outcome == "rate_limited":
+            await respond(interaction, get_feedback("cooldown_error"), delete_after=self.radio.config.notification_timeout)
+            return
+        if outcome == "quota_exceeded":
+            await respond(
+                interaction,
+                f"{get_feedback('error_generic')} ({self.radio.fav_manager.MAX_USER_FAVORITES} max)",
+                delete_after=self.radio.config.notification_timeout,
+            )
+            return
+        if outcome == "invalid":
+            log.warning(f"[UI] FavoriteToggleButton clicked with invalid song: {self.song!r}")
+            await respond(interaction, get_feedback("error_generic"), delete_after=self.radio.config.notification_timeout)
+            return
+
+        added = (outcome == "added")
         self.emoji = Icons.HEART_MINUS if added else Icons.HEART_PLUS
-        
+
         if not self.radio.is_compact:
             self.label = t('fav_remove_label') if added else t('fav_add_label')
-        
+
         key = "added_to_fav" if added else "removed_from_fav"
         await respond(interaction, get_feedback(key), delete_after=self.radio.config.notification_timeout)
         
         if interaction.message:
             try:
                 await interaction.message.edit(view=self.view)
+            except discord.NotFound:
+                log.debug("[UI] Player view refresh skipped: message not found.")
             except Exception as e:
-                log.debug(f"[UI] Could not refresh player view: {e}")
+                log.warning(f"[UI] Could not refresh player view: {e}", exc_info=True)
 
 class HelpButton(discord.ui.Button):
     """Button to display the radio help and commands embed."""

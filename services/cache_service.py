@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import importlib.util
 import os
 import shutil
 import sys
@@ -39,17 +40,21 @@ class CacheService:
         self._indexed_dir_mtime_ns: int | None = None
         self._ytdlp_cmd = self._resolve_ytdlp_cmd()
         self._rebuild_path_index()
+        log.debug(f"[CACHE] Initialized index with {len(self._path_index)} file(s); yt-dlp={self._ytdlp_cmd}")
 
     def _resolve_ytdlp_cmd(self) -> list[str]:
-        """Resolves and caches executable command for yt-dlp on Linux and Windows."""
+        """Resolves and validates executable command for yt-dlp on Linux and Windows."""
         ytdlp = getattr(self.config, 'ytdlp_path', 'yt-dlp')
+        explicit = isinstance(ytdlp, str) and ytdlp not in ("yt-dlp", "", None)
+        if explicit:
+            if shutil.which(ytdlp) or os.path.isfile(ytdlp):
+                return [ytdlp]
+            raise FileNotFoundError(f"Configured yt-dlp executable not found: {ytdlp!r}")
         if isinstance(ytdlp, str) and ytdlp and shutil.which(ytdlp):
             return [ytdlp]
-        return [sys.executable, "-m", "yt_dlp"]
-
-    def _get_ytdlp_cmd(self) -> list[str]:
-        """Returns cached executable command for yt-dlp."""
-        return self._ytdlp_cmd
+        if importlib.util.find_spec("yt_dlp") is not None:
+            return [sys.executable, "-m", "yt_dlp"]
+        raise RuntimeError("Neither 'yt-dlp' CLI executable nor Python package 'yt_dlp' is available for cache downloads.")
 
     @staticmethod
     def _hash_path(path: str) -> str:
@@ -193,7 +198,7 @@ class CacheService:
                     log.info(f"[CACHE] Starting download: {song.title}")
 
                     cmd = [
-                        *self._get_ytdlp_cmd(),
+                        *self._ytdlp_cmd,
                         "-f", "bestaudio/best",
                         "--no-playlist",
                         "--no-check-certificates",
@@ -218,6 +223,11 @@ class CacheService:
                         if actual_path:
                             log.info(f"[CACHE] Download complete: {song.title} -> {actual_path}")
                             song.cache_to_db(self.db, local_path=actual_path)
+                        else:
+                            log.warning(
+                                f"[CACHE] Download exited cleanly for '{song.title}' ({fn_hash}) "
+                                "but no output file was found on disk."
+                            )
                     else:
                         err = stderr.decode(errors="ignore").strip()
                         log.error(f"[CACHE] Download failed for {song.title}: {err}")

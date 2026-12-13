@@ -31,17 +31,27 @@ class YTDLPSubprocessBackend:
             )
             stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
 
-            if process.returncode != 0 and not ignore_non_zero:
-                err_msg = stderr.decode(errors="ignore").strip()
-                log.error(f"[YT-DLP] Error {label} {target} (code {process.returncode}): {err_msg}")
-                return None
+            if process.returncode != 0:
+                err_msg = stderr.decode(errors="replace").strip() if stderr else ""
+                if not ignore_non_zero:
+                    log.error(f"[YT-DLP] Error {label} {target} (code {process.returncode}): {err_msg}")
+                    return None
+                log.warning(f"[YT-DLP] Non-zero exit while {label} {target} (code {process.returncode}): {err_msg}")
 
             items: list[dict[str, Any]] = []
             if stdout:
-                for line in stdout.decode().splitlines():
+                for line in stdout.decode(errors="replace").splitlines():
                     if not line.strip():
                         continue
-                    items.append(json.loads(line))
+                    try:
+                        items.append(json.loads(line))
+                    except json.JSONDecodeError as je:
+                        log.warning(
+                            f"[YT-DLP] Skipping malformed JSON line while {label} {target}: {je} | line={line[:200]!r}"
+                        )
+            if process.returncode != 0 and not items:
+                log.error(f"[YT-DLP] {label} failed with exit code {process.returncode} and 0 valid JSON items for {target}")
+                return None
             return items
         except TimeoutError:
             log.error(f"[YT-DLP] {label} timed out for {target}. Killing process.")
@@ -75,13 +85,12 @@ class YTDLPSubprocessBackend:
         )
         return items or []
 
-    async def search(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
-        items = await self._run_json_lines(
+    async def search(self, query: str, limit: int = 5) -> list[dict[str, Any]] | None:
+        return await self._run_json_lines(
             ["-j", "--flat-playlist", "--no-playlist", "--print-json"],
             timeout=15.0,
             label="searching",
             target=f"ytsearch{limit}:{query}",
             ignore_non_zero=True,
         )
-        return items or []
 

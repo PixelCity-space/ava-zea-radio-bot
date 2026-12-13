@@ -138,9 +138,10 @@ class NowPlayingView(BaseView):
         row1.add_item(FavoriteToggleButton(radio, song))
         master.add_item(row1)
 
+        cmd_service = context.command_service if context else None
         row2 = ActionRow()
-        row2.add_item(SeekButton(radio))
-        row2.add_item(VolumeButton(radio))
+        row2.add_item(SeekButton(radio, command_service=cmd_service))
+        row2.add_item(VolumeButton(radio, command_service=cmd_service))
         row2.add_item(SearchButton(radio))
         row2.add_item(WebLinkButton(radio, custom_id="player:weblink_button"))
         row2.add_item(QueueViewButton(radio))

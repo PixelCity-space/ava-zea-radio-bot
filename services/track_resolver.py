@@ -81,12 +81,13 @@ class TrackResolverService:
         provider = self.is_matching_provider(sanitized)
 
         if provider:
-            cached = self.db.get_cache(sanitized)
+            cached = await asyncio.to_thread(self.db.get_cache, sanitized)
             if cached:
                 song = Song.from_dict(cached)
                 song.path = sanitized
                 log.info(f"[CACHE] Hit for: {sanitized}")
-                if cached.get("local_path") and os.path.exists(cached["local_path"]):
+                local_path = cached.get("local_path")
+                if local_path and await asyncio.to_thread(os.path.exists, local_path):
                     song.is_resolving = False
                 else:
                     song.is_resolving = True
@@ -156,8 +157,8 @@ class TrackResolverService:
             resolved = await resolve_any(song.path, self.providers)
             if resolved:
                 song.update(resolved)
-                cached = self.db.get_cache(song.path)
-                song.cache_to_db(self.db, local_path=cached.get("local_path") if cached else None)
+                cached = await asyncio.to_thread(self.db.get_cache, song.path)
+                await asyncio.to_thread(song.cache_to_db, self.db, local_path=cached.get("local_path") if cached else None)
                 log.info(f"[RESOLVER] Successfully resolved: {song.uploader} - {song.title}")
                 return True
             song.title = f"⚠️ {song.path}"

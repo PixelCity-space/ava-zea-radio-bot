@@ -1,3 +1,5 @@
+import functools
+
 import discord
 from discord.ui import LayoutView
 
@@ -10,6 +12,7 @@ from utils.logger import log
 
 def handle_ui_error(func):
     """Decorator to handle errors in UI callbacks and enforce permissions."""
+    @functools.wraps(func)
     async def wrapper(*args, **kwargs):
         interaction = next((arg for arg in args if isinstance(arg, discord.Interaction)), None)
         if not interaction:
@@ -98,13 +101,6 @@ class PaginatedView(BaseView):
         start = self.current_page * self.items_per_page
         end = start + self.items_per_page
         return self.data_list[start:end]
-
-    def update_pagination_buttons(self, prev_button, next_button):
-        """Helper to update state of Prev/Next buttons."""
-        if prev_button:
-            prev_button.disabled = (self.current_page == 0)
-        if next_button:
-            next_button.disabled = (self.current_page >= self.total_pages - 1)
 
     @property
     def pagination_info(self):

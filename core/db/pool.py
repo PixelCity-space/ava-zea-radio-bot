@@ -2,7 +2,7 @@ import os
 import queue
 import sqlite3
 from collections.abc import Generator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 
 
 class SQLiteConnectionPool:
@@ -78,8 +78,11 @@ def init_schema(pool: SQLiteConnectionPool):
                 last_updated TIMESTAMP
             )
         """)
-        with suppress(sqlite3.OperationalError):
+        try:
             cursor.execute("ALTER TABLE song_cache ADD COLUMN local_path TEXT")
+        except sqlite3.OperationalError as e:
+            if "duplicate column name" not in str(e).lower():
+                raise
 
         # 2. Playback History
         cursor.execute("""
@@ -139,7 +142,10 @@ def init_schema(pool: SQLiteConnectionPool):
 
         # Migrations for existing history schemas
         for col in ("requested_by TEXT", "user_id TEXT"):
-            with suppress(sqlite3.OperationalError):
+            try:
                 cursor.execute(f"ALTER TABLE history ADD COLUMN {col}")
+            except sqlite3.OperationalError as e:
+                if "duplicate column name" not in str(e).lower():
+                    raise
         conn.commit()
 

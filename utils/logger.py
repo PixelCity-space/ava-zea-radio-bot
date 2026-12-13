@@ -46,7 +46,11 @@ def setup_logging(
     max_bytes: int = 10 * 1024 * 1024, 
     backup_count: int = 5
 ):
-    level = getattr(logging, level_name.upper(), logging.INFO)
+    if not isinstance(level_name, str) or not level_name.strip():
+        raise ValueError(f"Configuration error: invalid log level {level_name!r}.")
+    level = logging.getLevelNamesMapping().get(level_name.strip().upper())
+    if level is None:
+        raise ValueError(f"Configuration error: unknown log level {level_name!r}.")
     log.setLevel(level)
     log.propagate = False
 

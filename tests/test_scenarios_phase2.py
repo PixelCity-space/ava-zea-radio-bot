@@ -16,6 +16,7 @@ from core.actions import RadioAction, RadioState
 from core.models import Song
 from providers.ytdlp_provider import YTDLPProvider
 from services.cache_service import CacheService
+from services.command_service import CommandService
 from services.player import AudioSourceFactory
 from tests.conftest import MockMember, MockVoiceChannel
 from ui.i18n import init_translate, t
@@ -258,10 +259,11 @@ def test_scenario_10_song_cache_to_db_with_blank_or_whitespace_path(test_db):
 # Feature 3: Permission Matrix & Role Hierarchy
 # =====================================================================
 
-def test_scenario_11_non_admin_cannot_clear_cache(test_radio):
+@pytest.mark.asyncio
+async def test_scenario_11_non_admin_cannot_clear_cache(test_radio):
     """Scenario 11: Non-admin user attempts admin-only clear cache command."""
     user = MockMember(id=2001, is_admin=False)
-    res = test_radio.command_service.clear_cache(user)
+    res = await CommandService(test_radio).clear_cache_async(user)
     assert res.success is False
     assert "admin_only" in res.feedback or "❌" in res.feedback
 
@@ -269,7 +271,7 @@ def test_scenario_11_non_admin_cannot_clear_cache(test_radio):
 def test_scenario_12_non_admin_cannot_restart_bot(test_radio):
     """Scenario 12: Non-admin user attempts admin-only restart command."""
     user = MockMember(id=2002, is_admin=False)
-    res = test_radio.command_service.restart(user)
+    res = CommandService(test_radio).restart(user)
     assert res.success is False
     assert os.getenv("BOT_RESTART") != "1"
 
@@ -279,7 +281,7 @@ def test_scenario_13_server_owner_not_in_voice_rejected(test_radio):
     owner = MockMember(id=test_radio.config.guild_id, is_admin=True, voice_channel=None)
     owner.guild.owner_id = owner.id
 
-    res = test_radio.command_service.play(owner, "some query")
+    res = CommandService(test_radio).play(owner, "some query")
     assert res.success is False
 
 
@@ -292,14 +294,14 @@ def test_scenario_14_listener_in_different_voice_channel_rejected(test_radio):
     test_radio.voice = type("MockVoice", (), {"channel": vc1})()
 
     user_in_vc2 = MockMember(id=3001, voice_channel=vc2, is_admin=False)
-    res = test_radio.command_service.volume(user_in_vc2, 80)
+    res = CommandService(test_radio).volume(user_in_vc2, 80)
     assert res.success is False
 
 
 def test_scenario_15_command_in_direct_message_context_safe(test_radio):
     """Scenario 15: Command invoked in Direct Message (DM) context by raw discord.User."""
     dm_user = type("PlainUser", (), {"name": "dm_user", "id": 4001})()
-    res = test_radio.command_service.play(dm_user, "song query")
+    res = CommandService(test_radio).play(dm_user, "song query")
     assert res.success is False
 
 
@@ -356,8 +358,8 @@ def test_scenario_19_remove_already_deleted_song(test_radio):
 
 def test_scenario_20_loop_mode_clears_loop_queue(test_radio):
     """Scenario 20: Activating single song loop immediately disables queue loop."""
-    test_radio.loop_queue_mode = True
-    test_radio.loop_mode = False
+    test_radio.queue_manager.loop_queue_mode = True
+    test_radio.queue_manager.loop_mode = False
 
     test_radio.dispatch(RadioAction.LOOP)
     assert test_radio.loop_mode
@@ -411,7 +413,7 @@ def test_scenario_25_seek_negative_offset_validation(test_radio):
     test_radio.current_song = Song(title="Song", path="http://s.mp3", duration=180)
     user = MockMember(id=999, is_admin=True)
 
-    res = test_radio.command_service.seek(user, "-30")
+    res = CommandService(test_radio).seek(user, "-30")
     # Stress test: seek should reject negative offsets or clamp to 0, not send negative -ss
     assert res.success is False, "CommandService.seek accepted negative timestamp -30!"
 
@@ -422,7 +424,7 @@ def test_scenario_26_seek_beyond_track_duration(test_radio):
     test_radio.current_song = Song(title="Short Track", path="http://short.mp3", duration=120)
     user = MockMember(id=999, is_admin=True)
 
-    res = test_radio.command_service.seek(user, "300")
+    res = CommandService(test_radio).seek(user, "300")
     # Stress test: seeking 300s on 120s song should be rejected or clamped
     assert res.success is False, "CommandService.seek allowed seeking to 300s on a 120s song!"
 

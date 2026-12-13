@@ -1,6 +1,5 @@
 from discord.ui import ActionRow, Container, Separator, TextDisplay
 
-from core.models import Song
 from ui.components.list_controls import FavoriteListButton, SearchResultAddButton
 from ui.feedback import get_feedback
 from ui.i18n import t
@@ -11,7 +10,6 @@ from ui.views.base import PaginatedView
 
 class SearchResultsView(PaginatedView):
     def __init__(self, radio, results, query=None, user=None, page=0):
-        results = [Song.from_dict(r) if isinstance(r, dict) else r for r in results]
         super().__init__(radio, results, items_per_page=radio.config.search_items_per_page, page=page)
         self.results = results
         self.query = query

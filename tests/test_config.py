@@ -113,14 +113,15 @@ def test_load_config_missing_file():
     with pytest.raises(FileNotFoundError, match="Configuration file not found"):
         load_config("nonexistent_path_xyz_123.json")
 
-def test_load_config_root_env_fallback(monkeypatch, tmp_path):
+def test_load_config_ignores_root_env_legacy_location(monkeypatch):
+    monkeypatch.delenv("DISCORD_TOKEN", raising=False)
     root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    test_root_env = os.path.join(root_dir, "test_fallback.env")
+    test_root_env = os.path.join(root_dir, "test_legacy_root.env")
     with open(test_root_env, "w", encoding="utf-8") as f:
         f.write("DISCORD_TOKEN=root_env_token_val\n")
     try:
-        cfg = load_config("configs/config.json", instance_name="test_fallback")
-        assert cfg.token == "root_env_token_val"
+        with pytest.raises(ValueError, match="DISCORD_TOKEN"):
+            load_config("configs/config.json", instance_name="test_legacy_root")
     finally:
         if os.path.exists(test_root_env):
             os.remove(test_root_env)
@@ -244,3 +245,81 @@ def test_config_property_accessors(mock_config):
     assert mock_config.search_limit == 20
     assert mock_config.max_cache_size_mb == 1024
     assert "Chrome" in mock_config.user_agent
+
+
+def test_config_rejects_invalid_log_level_bitrate_and_theme(mock_config):
+    with pytest.raises(ValueError, match="unknown log_level"):
+        Config(
+            token=mock_config.token,
+            guild_id=12345,
+            radio_text_channel_id=100,
+            auto_join_channel_id=0,
+            afk_channel_id=0,
+            admin_role_id=0,
+            sysadmin_role_id=0,
+            default_language="en",
+            default_ui_mode="full",
+            ffmpeg_path="ffmpeg",
+            ytdlp_path="yt-dlp",
+            languages=mock_config.languages,
+            ui_settings={},
+            timings={},
+            defaults={"log_level": "DEUBG"},
+        )
+
+    with pytest.raises(ValueError, match="audio_bitrate"):
+        Config(
+            token=mock_config.token,
+            guild_id=12345,
+            radio_text_channel_id=100,
+            auto_join_channel_id=0,
+            afk_channel_id=0,
+            admin_role_id=0,
+            sysadmin_role_id=0,
+            default_language="en",
+            default_ui_mode="full",
+            ffmpeg_path="ffmpeg",
+            ytdlp_path="yt-dlp",
+            languages=mock_config.languages,
+            ui_settings={},
+            timings={},
+            defaults={"audio_bitrate": "fast"},
+        )
+
+    with pytest.raises(ValueError, match=r"theme\.primary"):
+        Config(
+            token=mock_config.token,
+            guild_id=12345,
+            radio_text_channel_id=100,
+            auto_join_channel_id=0,
+            afk_channel_id=0,
+            admin_role_id=0,
+            sysadmin_role_id=0,
+            default_language="en",
+            default_ui_mode="full",
+            ffmpeg_path="ffmpeg",
+            ytdlp_path="yt-dlp",
+            languages=mock_config.languages,
+            ui_settings={"theme": {"primary": "not_hex"}},
+            timings={},
+            defaults={},
+        )
+
+
+def test_config_validate_runtime_checks_ids_and_ffmpeg(mock_config, monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda cmd: "/usr/bin/ffmpeg" if cmd == "ffmpeg" else None)
+    mock_config.validate_runtime()
+
+    mock_config.guild_id = 0
+    with pytest.raises(ValueError, match="guild_id"):
+        mock_config.validate_runtime()
+
+    mock_config.guild_id = 12345
+    mock_config.radio_text_channel_id = 0
+    with pytest.raises(ValueError, match="radio_text_channel_id"):
+        mock_config.validate_runtime()
+
+    mock_config.radio_text_channel_id = 100
+    mock_config.ffmpeg_path = "/nonexistent/ffmpeg-bin"
+    with pytest.raises(ValueError, match="ffmpeg"):
+        mock_config.validate_runtime()

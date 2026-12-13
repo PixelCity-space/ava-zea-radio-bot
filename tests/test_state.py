@@ -1,5 +1,7 @@
 import asyncio
+import inspect
 
+import core.state as state_mod
 from core.actions import RadioAction, RadioState
 from core.models import Song
 from tests.conftest import MockMember
@@ -98,8 +100,7 @@ async def test_radio_additional_actions(test_radio):
     assert hm.has_items() is True
     assert hm.get_latest(offset=0).title == "A"
     assert len(hm.get_all(limit=5)) == 1
-    popped = hm.pop_latest()
-    assert popped.title == "A"
+    hm.clear()
     assert hm.has_items() is False
 
     # CLEAR_CACHE
@@ -229,3 +230,10 @@ async def test_radio_resolver_tasks(test_radio):
     test_radio.voice_channel_id = 1111
     await test_radio._resolve_playlist_task("http://playlist.url", user=user)
     assert test_radio.status == RadioState.PLAYING
+
+
+def test_radio_manager_decoupled_from_command_service_and_ui(test_radio):
+    assert not hasattr(test_radio, "command_service")
+    source = inspect.getsource(state_mod)
+    assert "command_service" not in source
+    assert "from ui" not in source

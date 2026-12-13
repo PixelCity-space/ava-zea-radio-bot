@@ -1,3 +1,5 @@
+import asyncio
+
 from discord.ui import ActionRow, Container, Separator, TextDisplay
 
 from ui.components.list_controls import (
@@ -45,7 +47,11 @@ class FavoritesView(PaginatedView):
         self.add_item(container)
 
     async def refresh_view(self, interaction, reload: bool = True):
-        cached_list = None if reload else self.data_list
+        cached_list = (
+            await asyncio.to_thread(self.radio.fav_manager.get_favorites, self.user_id)
+            if reload
+            else self.data_list
+        )
         new_view = FavoritesView(self.radio, self.user_id, page=self.current_page, data_list=cached_list)
         await interaction.edit_original_response(view=new_view)
 

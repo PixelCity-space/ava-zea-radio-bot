@@ -29,15 +29,17 @@ def load_locales_for_instance(instance_name: str = "") -> dict:
     if not os.path.exists(locales_path):
         return trans
 
-    # 1. Base languages (e.g. hu.json, en.json)
+    # 1. Base languages (e.g. hu.json, en.json) - corrupt locale assets must fail fast
     for filename in os.listdir(locales_path):
         if filename.endswith(".json") and "_" not in filename:
             lang_code = filename[:-5]
+            path = os.path.join(locales_path, filename)
             try:
-                with open(os.path.join(locales_path, filename), encoding="utf-8") as f:
+                with open(path, encoding="utf-8") as f:
                     trans[lang_code] = json.load(f)
             except Exception as e:
-                log.error(f"[I18N] Error loading base locale {filename}: {e}", exc_info=True)
+                log.critical(f"[I18N] Failed to load base locale '{path}': {e}", exc_info=True)
+                raise
 
     # 2. Instance-specific overrides (e.g. hu_1.json, hu_2.json)
     inst = instance_name or os.environ.get("INSTANCE_NAME", "")
@@ -46,17 +48,17 @@ def load_locales_for_instance(instance_name: str = "") -> dict:
             if filename.endswith(f"_{inst}.json"):
                 lang_code = filename.split("_")[0]
                 if lang_code in trans:
+                    path = os.path.join(locales_path, filename)
                     try:
-                        with open(os.path.join(locales_path, filename), encoding="utf-8") as f:
+                        with open(path, encoding="utf-8") as f:
                             overrides = json.load(f)
                             trans[lang_code].update(overrides)
                     except Exception as e:
-                        log.error(f"[I18N] Error loading instance override {filename}: {e}", exc_info=True)
+                        log.critical(f"[I18N] Failed to load instance override '{path}': {e}", exc_info=True)
+                        raise
+                else:
+                    log.warning(f"[I18N] Ignoring instance locale override '{filename}': base language '{lang_code}' not found.")
     return trans
-
-
-def load_locales(instance_name: str = "") -> dict:
-    return load_locales_for_instance(instance_name)
 
 
 def get_translations(instance_name: str = "") -> dict:
@@ -95,6 +97,14 @@ def init_translate(radio_instance):
     inst = getattr(radio_instance, "instance_name", "")
     _translations_cache[inst] = load_locales_for_instance(inst)
     _resolved_cache.clear()
+
+
+def has_translation(key: str, radio=None) -> bool:
+    """Returns True if the translation key exists in the resolved locale dictionary."""
+    r = radio or _radio_ref
+    inst = getattr(r, "instance_name", "") if r else os.environ.get("INSTANCE_NAME", "")
+    lang = getattr(r, "language", "hu") if r else "hu"
+    return key in _get_resolved_lang_dict(inst, lang)
 
 
 def t(key: str, radio=None, **kwargs) -> str:

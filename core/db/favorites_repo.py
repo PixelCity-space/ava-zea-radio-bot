@@ -37,10 +37,10 @@ class FavoritesRepository:
                 return set(paths)
         except Exception as e:
             log.error(f"Error loading favorites cache for user {uid}: {e}", exc_info=True)
-            return None
+            raise
 
     def add(self, user_id: str | int, song: Song):
-        if not song or not song.path:
+        if self._pool.is_closed or not song or not song.path:
             return
         try:
             uid = str(user_id)
@@ -60,8 +60,11 @@ class FavoritesRepository:
                     self._fav_cache.move_to_end(uid)
         except Exception as e:
             log.error(f"Error adding favorite to DB: {e}", exc_info=True)
+            raise
 
     def remove(self, user_id: str | int, path: str):
+        if self._pool.is_closed:
+            return
         try:
             uid = str(user_id)
             with self._pool.get_connection() as conn:
@@ -73,6 +76,7 @@ class FavoritesRepository:
                     self._fav_cache.move_to_end(uid)
         except Exception as e:
             log.error(f"Error removing favorite from DB: {e}", exc_info=True)
+            raise
 
     def is_favorite(self, user_id: str | int, path: str) -> bool:
         if not user_id or not path or self._pool.is_closed:
@@ -81,6 +85,8 @@ class FavoritesRepository:
         return path in cached if cached is not None else False
 
     def get_all(self, user_id: str | int) -> list[Song]:
+        if self._pool.is_closed:
+            return []
         try:
             with self._pool.get_connection() as conn:
                 cursor = conn.cursor()
@@ -88,7 +94,7 @@ class FavoritesRepository:
                 return [Song.from_dict(dict(row)) for row in cursor.fetchall()]
         except Exception as e:
             log.error(f"Error getting favorites from DB: {e}", exc_info=True)
-            return []
+            raise
 
     def count(self, user_id: str | int) -> int:
         if self._pool.is_closed:
@@ -107,9 +113,11 @@ class FavoritesRepository:
                 return row[0] if row else 0
         except Exception as e:
             log.error(f"Error getting favorite count from DB: {e}", exc_info=True)
-            return 0
+            raise
 
     def clear(self, user_id: str | int):
+        if self._pool.is_closed:
+            return
         try:
             uid = str(user_id)
             with self._pool.get_connection() as conn:
@@ -120,3 +128,4 @@ class FavoritesRepository:
                 self._fav_cache.move_to_end(uid)
         except Exception as e:
             log.error(f"Error clearing favorites DB: {e}", exc_info=True)
+            raise

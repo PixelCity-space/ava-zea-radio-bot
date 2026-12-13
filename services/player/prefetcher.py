@@ -29,17 +29,14 @@ class PrefetchService:
             return
 
         self.prefetched_song = next_song
-        if hasattr(self.radio, "create_task"):
-            self.prefetch_task = self.radio.create_task(
-                self._prefetch_next_track(next_song),
-                name=f"prefetch_{next_song.title or next_song.path}"
-            )
-        else:
-            self.prefetch_task = asyncio.create_task(self._prefetch_next_track(next_song))
+        self.prefetch_task = self.radio.create_task(
+            self._prefetch_next_track(next_song),
+            name=f"prefetch_{next_song.title or next_song.path}",
+        )
 
     async def _prefetch_next_track(self, song: Song):
         """Pre-resolves stream URL and optionally downloads audio for upcoming track in background."""
-        if not song or self.radio.is_cached(song):
+        if not song or await asyncio.to_thread(self.radio.is_cached, song):
             return
 
         try:
@@ -48,10 +45,14 @@ class PrefetchService:
                 resolved = await providers.resolve_any(song.path, self.radio.providers)
                 if resolved:
                     song.update(resolved)
-                    song.cache_to_db(self.radio.db)
+                    await asyncio.to_thread(song.cache_to_db, self.radio.db)
                     log.info(f"[PREFETCH] Stream URL resolved ahead of time for: {song.title}")
 
-            if not self.radio.config.ephemeral_cache and song.is_external and not self.radio.is_cached(song):
+            if (
+                not self.radio.config.ephemeral_cache
+                and song.is_external
+                and not await asyncio.to_thread(self.radio.is_cached, song)
+            ):
                 await self.radio.start_cache_download(song)
         except Exception as e:
             log.warning(f"[PREFETCH] Error pre-buffering {song.title or song.path}: {e}")

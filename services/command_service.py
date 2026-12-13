@@ -1,4 +1,5 @@
 from dataclasses import dataclass, replace
+from typing import Any
 
 import discord
 
@@ -23,11 +24,11 @@ class CommandService:
         self.config = radio.config
 
     @staticmethod
-    def _reject(user: discord.Member | discord.User, cmd: str, reason: str, feedback_key: str) -> CommandResult:
+    def _reject(user: Any, cmd: str, reason: str, feedback_key: str) -> CommandResult:
         log.debug(f"[CMD] Rejected '{cmd}' for {getattr(user, 'name', user)}: {reason}")
         return CommandResult(feedback=get_feedback(feedback_key), success=False)
 
-    def play(self, user: discord.Member | discord.User, query: str | None = None) -> CommandResult:
+    def play(self, user: Any, query: str | None = None) -> CommandResult:
         if not isinstance(user, discord.Member) or not user.voice or not user.voice.channel:
             return self._reject(user, "play", "user not in voice", "no_permission")
 
@@ -47,7 +48,7 @@ class CommandService:
         self.radio.dispatch(RadioAction.ADD_EXT_LINK, url_strip, user=user)
         return CommandResult(feedback=get_feedback("weblink_added"))
 
-    def pause(self, user: discord.Member | discord.User) -> CommandResult:
+    def pause(self, user: Any) -> CommandResult:
         if not self.radio.can_interact(user):
             return self._reject(user, "pause", "not in same voice channel", "not_in_same_voice")
 
@@ -56,14 +57,14 @@ class CommandService:
             return CommandResult(feedback=get_feedback("pausing"))
         return self._reject(user, "pause", f"invalid status {self.radio.status.name}", "cannot_pause_stopped")
 
-    def stop(self, user: discord.Member | discord.User) -> CommandResult:
+    def stop(self, user: Any) -> CommandResult:
         if not self.radio.can_interact(user):
             return self._reject(user, "stop", "not in same voice channel", "not_in_same_voice")
 
         self.radio.dispatch(RadioAction.STOP, user=user)
         return CommandResult(feedback=get_feedback("stopping"))
 
-    def skip(self, user: discord.Member | discord.User) -> CommandResult:
+    def skip(self, user: Any) -> CommandResult:
         if not self.radio.can_interact(user):
             return self._reject(user, "skip", "not in same voice channel", "not_in_same_voice")
 
@@ -73,7 +74,7 @@ class CommandService:
         self.radio.dispatch(RadioAction.SKIP, user=user)
         return CommandResult(feedback=get_feedback("forwarding"))
 
-    def back(self, user: discord.Member | discord.User) -> CommandResult:
+    def back(self, user: Any) -> CommandResult:
         if not self.radio.can_interact(user):
             return self._reject(user, "back", "not in same voice channel", "not_in_same_voice")
 
@@ -83,7 +84,7 @@ class CommandService:
         self.radio.dispatch(RadioAction.BACK, user=user)
         return CommandResult(feedback=get_feedback("backing"))
 
-    def seek(self, user: discord.Member | discord.User, time_str: str) -> CommandResult:
+    def seek(self, user: Any, time_str: str) -> CommandResult:
         if not self.radio.can_interact(user):
             return self._reject(user, "seek", "not in same voice channel", "not_in_same_voice")
 
@@ -116,7 +117,7 @@ class CommandService:
         self.radio.dispatch(RadioAction.SEEK, total_seconds, user=user)
         return CommandResult(feedback=f"{get_feedback('jumping')} {time_str}")
 
-    def volume(self, user: discord.Member | discord.User, percent: int) -> CommandResult:
+    def volume(self, user: Any, percent: int) -> CommandResult:
         if not self.radio.can_interact(user):
             return self._reject(user, "volume", "not in same voice channel", "not_in_same_voice")
 
@@ -125,7 +126,7 @@ class CommandService:
             return CommandResult(feedback=f"{get_feedback('vol_set')} {percent}%")
         return self._reject(user, "volume", f"out-of-range volume {percent}", "vol_range_error")
 
-    def loop(self, user: discord.Member | discord.User) -> CommandResult:
+    def loop(self, user: Any) -> CommandResult:
         if not self.radio.can_interact(user):
             return self._reject(user, "loop", "not in same voice channel", "not_in_same_voice")
 
@@ -133,7 +134,7 @@ class CommandService:
         msg_key = "loop_enabled" if not self.radio.loop_mode else "loop_disabled"
         return CommandResult(feedback=get_feedback(msg_key))
 
-    def loop_queue(self, user: discord.Member | discord.User) -> CommandResult:
+    def loop_queue(self, user: Any) -> CommandResult:
         if not self.radio.can_interact(user):
             return self._reject(user, "loop_queue", "not in same voice channel", "not_in_same_voice")
 
@@ -141,14 +142,14 @@ class CommandService:
         msg_key = "loop_queue_enabled" if not self.radio.loop_queue_mode else "loop_queue_disabled"
         return CommandResult(feedback=get_feedback(msg_key))
 
-    def shuffle(self, user: discord.Member | discord.User) -> CommandResult:
+    def shuffle(self, user: Any) -> CommandResult:
         if not self.radio.can_interact(user):
             return self._reject(user, "shuffle", "not in same voice channel", "not_in_same_voice")
 
         self.radio.dispatch(RadioAction.SHUFFLE, user=user)
         return CommandResult(feedback=get_feedback("queue_shuffled"))
 
-    def join(self, user: discord.Member | discord.User) -> CommandResult:
+    def join(self, user: Any) -> CommandResult:
         if not isinstance(user, discord.Member) or not user.voice or not user.voice.channel:
             return self._reject(user, "join", "user not in voice", "no_permission")
 
@@ -158,14 +159,14 @@ class CommandService:
         self.radio.dispatch(RadioAction.JOIN, user.voice.channel.id, user=user)
         return CommandResult(feedback=f"{get_feedback('syncing')} ({user.voice.channel.name})")
 
-    def disconnect(self, user: discord.Member | discord.User) -> CommandResult:
+    def disconnect(self, user: Any) -> CommandResult:
         if not self.radio.can_interact(user):
             return self._reject(user, "disconnect", "not in same voice channel", "not_in_same_voice")
 
         self.radio.dispatch(RadioAction.DISCONNECT, user=user)
         return CommandResult(feedback=get_feedback("severing"))
 
-    def enqueue_songs(self, user: discord.Member | discord.User, songs: list[Song]) -> CommandResult:
+    def enqueue_songs(self, user: Any, songs: list[Song]) -> CommandResult:
         if not self.radio.can_interact(user):
             return self._reject(user, "enqueue_songs", "not in same voice channel", "not_in_same_voice")
 
@@ -182,21 +183,21 @@ class CommandService:
         self.radio.dispatch(RadioAction.ADD_SONGS, q_songs, user=user)
         return CommandResult(feedback=get_feedback("added_all_to_queue"))
 
-    def clear_history(self, user: discord.Member | discord.User) -> CommandResult:
+    def clear_history(self, user: Any) -> CommandResult:
         if not self.radio.is_admin(user):
             return self._reject(user, "clear_history", "admin role required", "admin_only")
 
         self.radio.dispatch(RadioAction.CLEAR_HISTORY, user=user)
         return CommandResult(feedback=get_feedback("cleared_history"))
 
-    def clear_cache(self, user: discord.Member | discord.User) -> CommandResult:
+    async def clear_cache_async(self, user: Any) -> CommandResult:
         if not self.radio.is_admin(user):
             return self._reject(user, "clear_cache", "admin role required", "admin_only")
 
-        count = self.radio.clear_cache()
+        count = await self.radio.clear_cache_async()
         return CommandResult(feedback=f"Cache cleared: {count} files removed.")
 
-    def restart(self, user: discord.Member | discord.User) -> CommandResult:
+    def restart(self, user: Any) -> CommandResult:
         if not self.radio.is_admin(user):
             return self._reject(user, "restart", "admin role required", "admin_only")
 

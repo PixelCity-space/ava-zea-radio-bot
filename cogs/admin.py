@@ -14,12 +14,12 @@ class AdminCog(BaseRadioCog):
     @app_commands.command(name="clearcache", description="Clears the local audio cache (Admin only)")
     async def clear_cache(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
-        res = self.radio.command_service.clear_cache(interaction.user)
+        res = await self.command_service.clear_cache_async(interaction.user)
         await respond(interaction, res.feedback, ephemeral=True)
 
     @app_commands.command(name="restart", description="Restart the bot process (Admin only)")
     async def restart(self, interaction: discord.Interaction):
-        res = self.radio.command_service.restart(interaction.user)
+        res = self.command_service.restart(interaction.user)
         await respond(interaction, res.feedback, ephemeral=True)
 
 async def setup(bot):

@@ -87,7 +87,7 @@ def test_database_cache_extended(test_db):
     cached = test_db.get_cache("http://ext.mp3")
     assert cached["local_path"] == "data/cache/ext_new.mp3"
 
-    test_db.clear_cache_metadata()
+    test_db.cache_repo.clear_metadata()
     assert test_db.get_cache("http://ext.mp3") is None
 
 def test_database_history_and_stats_extended(test_db):
@@ -95,7 +95,7 @@ def test_database_history_and_stats_extended(test_db):
     test_db.increment_stat("tracks_played")
     test_db.increment_stat("tracks_played")
 
-    # Test history insertion, get_history, and pop_history_latest
+    # Test history insertion and get_history
     s1 = Song(title="H1", path="http://h1.mp3", duration=100)
     s2 = Song(title="H2", path="http://h2.mp3", duration=200)
     test_db.add_history(s1)
@@ -108,11 +108,7 @@ def test_database_history_and_stats_extended(test_db):
     hist_limited = test_db.get_history(limit=1)
     assert len(hist_limited) == 1
     assert hist_limited[0].title == "H2"
-
-    popped = test_db.pop_history_latest()
-    assert popped is not None
-    assert popped.title == "H2"
-    assert test_db.get_history_count() == 1
+    assert test_db.get_history_count() == 2
 
     # Clear favorites test
     test_db.add_favorite("user_99", s1)
@@ -128,7 +124,7 @@ def test_database_closed_pool_exception_branches(test_db):
     test_db.clear_cache()
     test_db.set_cache("p", "t", "u", 10, "th")
     test_db.update_cache_path("p", "lp")
-    test_db.clear_cache_metadata()
+    test_db.cache_repo.clear_metadata()
     assert test_db.get_all_cached_urls() == []
     test_db.set_cache_batch([{"url": "p"}])
     test_db.add_history(s)
@@ -136,7 +132,6 @@ def test_database_closed_pool_exception_branches(test_db):
     assert test_db.get_history_count() == 0
     test_db.increment_stat("stat")
     assert test_db.get_history_latest() is None
-    assert test_db.pop_history_latest() is None
     assert test_db.get_history() == []
     test_db.clear_history()
     test_db.add_favorite("u", s)
@@ -152,9 +147,6 @@ def test_database_edge_cases(test_db):
 
     # History offset beyond range returns None
     assert test_db.get_history_latest(offset=999) is None
-
-    # Pop on empty history returns None
-    assert test_db.pop_history_latest() is None
 
     # None song or empty path in add_favorite
     test_db.add_favorite("u", None)

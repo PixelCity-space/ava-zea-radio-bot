@@ -2,10 +2,9 @@
 Prefix-based text command dispatcher and handlers using Command Registry Pattern.
 """
 
-import asyncio
-
 import discord
 
+from services.command_service import CommandService
 from ui.feedback import get_feedback
 from ui.utils import schedule_delete
 from ui.views.help import HelpView
@@ -41,6 +40,8 @@ async def _cmd_join(ctx):
 
 async def _cmd_volume(ctx):
     if not ctx["args"]:
+        log.debug(f"[CMD] '!volume' invoked without argument by {getattr(ctx['author'], 'name', ctx['author'])}")
+        await ctx["chan"].send(f"{ctx['author'].mention} {get_feedback('invalid_number')}", delete_after=ctx["timeout"])
         return
     try:
         vol = int(ctx["args"][0])
@@ -78,7 +79,7 @@ async def _cmd_restart(ctx):
     await ctx["chan"].send(f"{ctx['author'].mention} {res.feedback}", delete_after=ctx["timeout"])
 
 async def _cmd_clearcache(ctx):
-    res = ctx["cs"].clear_cache(ctx["author"])
+    res = await ctx["cs"].clear_cache_async(ctx["author"])
     await ctx["chan"].send(f"{ctx['author'].mention} {res.feedback}", delete_after=ctx["timeout"])
 
 async def _cmd_seek(ctx):
@@ -112,7 +113,11 @@ COMMAND_REGISTRY = {
 
 # --- Entry Point ---
 
-async def handle_prefix_commands(message: discord.Message, radio):
+async def handle_prefix_commands(
+    message: discord.Message,
+    radio,
+    command_service: CommandService | None = None,
+):
     """Processes traditional prefix commands using a dispatch registry."""
     if message.author.bot or not message.content:
         return
@@ -136,26 +141,18 @@ async def handle_prefix_commands(message: discord.Message, radio):
 
     handler = COMMAND_REGISTRY.get(command)
     if not handler:
+        log.debug(f"[CMD] Ignored unknown prefix command '{command}' from {getattr(message.author, 'name', message.author)}")
         return
 
-    async def delayed_delete(msg):
-        await asyncio.sleep(config.command_delete_delay)
-        try:
-            await msg.delete()
-        except discord.NotFound:
-            pass
-        except discord.Forbidden:
-            log.warning(f"Could not delete message from {msg.author}: Missing 'Manage Messages' permission.")
-        except Exception as del_err:
-            log.debug(f"[CMD] Could not delete prefix command message {getattr(msg, 'id', '?')}: {del_err}")
-
+    cs = command_service if command_service is not None else CommandService(radio)
     try:
-        if hasattr(radio, "create_task"):
-            radio.create_task(delayed_delete(message), name="prefix_msg_delete")
-        else:
-            schedule_delete(message, config.command_delete_delay)
+        schedule_delete(
+            message,
+            config.command_delete_delay,
+            task_creator=radio.create_task,
+        )
         ctx = {
-            "cs": radio.command_service,
+            "cs": cs,
             "radio": radio,
             "config": config,
             "author": message.author,

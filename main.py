@@ -34,6 +34,7 @@ async def main() -> int:
     
     try:
         config = load_config(config_file, instance_name=instance_name)
+        config.validate_runtime()
         setup_logging(
             config.log_level, 
             instance_name=instance_name, 

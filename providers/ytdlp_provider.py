@@ -1,4 +1,5 @@
 import asyncio
+import os
 import shutil
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -10,8 +11,10 @@ from utils.logger import log
 
 try:
     import yt_dlp
-except ImportError:  # pragma: no cover
+    _ytdlp_import_error: BaseException | None = None
+except ImportError as exc:  # pragma: no cover
     yt_dlp = None
+    _ytdlp_import_error = exc
 
 
 class YTDLPProvider(MusicProvider):
@@ -24,8 +27,12 @@ class YTDLPProvider(MusicProvider):
         self._exec_cmd = self._resolve_exec_cmd()
 
         if use_subprocess is not None:
+            if not use_subprocess and yt_dlp is None:
+                raise RuntimeError("In-process yt_dlp mode requested, but 'yt_dlp' could not be imported.") from _ytdlp_import_error
             self._use_subprocess = use_subprocess
         else:
+            if yt_dlp is None and ytdlp_path in ("yt-dlp", "", None):
+                log.warning(f"[YT-DLP] In-process yt_dlp import failed ({_ytdlp_import_error}); falling back to CLI {self._exec_cmd}.")
             self._use_subprocess = (yt_dlp is None) or (ytdlp_path not in ("yt-dlp", "", None))
 
         self.common_args = [
@@ -37,16 +44,22 @@ class YTDLPProvider(MusicProvider):
             "--user-agent", self.user_agent,
         ]
         self._subprocess_backend = YTDLPSubprocessBackend(self._exec_cmd, self.common_args)
+        log.debug(f"[YT-DLP] Initialized provider (subprocess={self._use_subprocess}, cmd={self._exec_cmd})")
 
     def _resolve_exec_cmd(self) -> list[str]:
-        """Resolves and caches the executable command to run yt-dlp across Linux and Windows."""
+        """Resolves and validates the executable command to run yt-dlp across Linux and Windows."""
+        explicit = self.ytdlp_path not in ("yt-dlp", "", None)
+        if explicit:
+            if shutil.which(self.ytdlp_path) or os.path.isfile(self.ytdlp_path):
+                return [self.ytdlp_path]
+            raise FileNotFoundError(f"Configured yt-dlp executable not found: {self.ytdlp_path!r}")
         if self.ytdlp_path and shutil.which(self.ytdlp_path):
             return [self.ytdlp_path]
-        return [sys.executable, "-m", "yt_dlp"]
-
-    def _get_exec_cmd(self) -> list[str]:
-        """Returns the cached command list to run yt-dlp."""
-        return self._exec_cmd
+        if yt_dlp is not None:
+            return [sys.executable, "-m", "yt_dlp"]
+        raise RuntimeError(
+            "Neither 'yt-dlp' CLI executable nor Python package 'yt_dlp' is available."
+        ) from _ytdlp_import_error
 
     def close(self):
         """Shuts down the thread pool executor cleanly."""
@@ -117,24 +130,32 @@ class YTDLPProvider(MusicProvider):
         }
 
     @staticmethod
-    def _normalize_playlist_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    def _normalize_playlist_entry(entry: dict[str, Any]) -> dict[str, Any] | None:
+        entry_path = entry.get("url") or entry.get("webpage_url")
+        if not entry_path:
+            log.debug(f"[YT-DLP] Skipping playlist entry without URL: {entry.get('title')!r}")
+            return None
         return {
             "title": entry.get("title", "Unknown Title"),
             "uploader": entry.get("uploader") or entry.get("channel") or entry.get("artist") or "Unknown Artist",
             "duration": max(0, int(entry.get("duration") or 0)),
-            "path": entry.get("url") or entry.get("webpage_url"),
+            "path": entry_path,
             "thumbnail_url": entry.get("thumbnail"),
             "is_external": True,
             "webpage_url": entry.get("webpage_url") or (f"https://www.youtube.com/watch?v={entry['id']}" if entry.get("id") else None),
         }
 
     @staticmethod
-    def _normalize_search_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    def _normalize_search_entry(entry: dict[str, Any]) -> dict[str, Any] | None:
+        entry_path = entry.get("url") or entry.get("webpage_url")
+        if not entry_path:
+            log.debug(f"[YT-DLP] Skipping search entry without URL: {entry.get('title')!r}")
+            return None
         return {
             "title": entry.get("title", "Unknown"),
             "uploader": entry.get("uploader") or entry.get("channel") or "Unknown",
             "duration": max(0, int(entry.get("duration") or 0)),
-            "path": entry.get("url") or entry.get("webpage_url"),
+            "path": entry_path,
             "thumbnail_url": entry.get("thumbnail"),
             "is_external": True,
         }
@@ -183,14 +204,17 @@ class YTDLPProvider(MusicProvider):
             info = await self._run_in_executor(url, opts, timeout=30.0, label="resolving playlist")
             raw_entries = (info.get("entries") or []) if info else []
             entries = [e for e in raw_entries if e]
-            if info is None or not entries:
+            if info is None:
+                log.warning(f"[YT-DLP] Playlist extraction failed (info is None) for {url}")
+            elif not entries:
                 log.debug(f"[YT-DLP] Playlist returned 0 usable entries for {url}")
             elif len(entries) < len(raw_entries):
                 log.debug(f"[YT-DLP] Filtered {len(raw_entries) - len(entries)} unavailable playlist entries for {url}")
         else:
             entries = await self._subprocess_backend.extract_playlist(url)
 
-        return [self._normalize_playlist_entry(e) for e in entries]
+        normalized = [self._normalize_playlist_entry(e) for e in entries]
+        return [item for item in normalized if item is not None]
 
     async def search(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
         if not self._use_subprocess and yt_dlp is not None:
@@ -201,14 +225,21 @@ class YTDLPProvider(MusicProvider):
                 "ignoreerrors": True,
             })
             info = await self._run_in_executor(search_query, opts, timeout=15.0, label="searching")
-            raw_entries = (info.get("entries") or []) if info else []
+            if info is None:
+                log.warning(f"[YT-DLP] Search failed (info is None) for query '{query}'")
+                raise RuntimeError(f"yt-dlp search failed for query '{query}'")
+            raw_entries = info.get("entries") or []
             entries = [e for e in raw_entries if e]
             if not entries:
                 log.debug(f"[YT-DLP] Search returned 0 entries for query '{query}'")
         else:
-            entries = await self._subprocess_backend.search(query, limit=limit)
+            raw_items = await self._subprocess_backend.search(query, limit=limit)
+            if raw_items is None:
+                raise RuntimeError(f"yt-dlp subprocess search failed for query '{query}'")
+            entries = raw_items
 
-        return [self._normalize_search_entry(e) for e in entries]
+        normalized = [self._normalize_search_entry(e) for e in entries]
+        return [item for item in normalized if item is not None]
 
     async def search_and_resolve_first(self, query: str) -> dict[str, Any] | None:
         """Resolves metadata and stream_url for the top search result in a single yt-dlp request."""

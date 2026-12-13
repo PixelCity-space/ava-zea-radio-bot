@@ -13,17 +13,23 @@ from cogs.events import EventsCog
 from core.actions import RadioAction, RadioState
 from core.db.cache_repo import CacheRepository
 from core.db.favorites_repo import FavoritesRepository
+from core.db.history_repo import HistoryRepository
 from core.embed_state import EmbedStateManager
 from core.models import Song
 from core.queue_manager import QueueManager
 from providers.ytdlp_provider import YTDLPProvider
+from providers.ytdlp_subprocess import YTDLPSubprocessBackend
 from services.audio_player import RadioPlayer
 from services.cache_service import CacheService
+from services.command_service import CommandService
 from services.history import HistoryManager
 from services.player.action_handler import PlaybackActionHandler
+from services.player.audio_source import AudioSourceFactory, _StderrRingBuffer
 from services.player.voice_manager import VoiceManager
 from tests.conftest import MockMember, MockVoiceChannel
+from ui.feedback import get_feedback
 from ui.manager import UIManager
+from ui.modals.search import SearchModal
 from ui.modals.seek import SeekModal
 from ui.modals.volume import VolumeModal
 from ui.utils import safe_fetch_message
@@ -31,25 +37,26 @@ from ui.views.favorites import FavoritesView
 from ui.views.history import HistoryView
 
 
-def test_embed_state_skips_redundant_writes_and_supports_none(tmp_path):
+@pytest.mark.asyncio
+async def test_embed_state_skips_redundant_writes_and_supports_none(tmp_path):
     state_file = tmp_path / "embed_state.json"
     mgr = EmbedStateManager(str(state_file))
 
     with patch.object(mgr, "save", wraps=mgr.save) as save_spy:
-        mgr.save_message_id("player", 123456)
+        await mgr.save_message_id_async("player", 123456)
         assert save_spy.call_count == 1
 
         # Saving identical ID should not write to disk again
-        mgr.save_message_id("player", 123456)
+        await mgr.save_message_id_async("player", 123456)
         assert save_spy.call_count == 1
 
         # Saving None clears the stored ID
-        mgr.save_message_id("player", None)
+        await mgr.save_message_id_async("player", None)
         assert mgr.load_message_id("player") is None
         assert save_spy.call_count == 2
 
         # Clearing an already-absent ID does not write
-        mgr.save_message_id("player", None)
+        await mgr.save_message_id_async("player", None)
         assert save_spy.call_count == 2
 
 
@@ -450,46 +457,48 @@ async def test_command_service_unified_seek_enqueue_and_modals(test_radio):
     vc = MockVoiceChannel(id=42, name="Lounge")
     user = MockMember(id=500, voice_channel=vc, is_admin=False)
     admin = MockMember(id=501, voice_channel=vc, is_admin=True)
+    cs = CommandService(test_radio)
 
     # CommandService.seek rejects invalid mm:ss seconds >= 60 or negative
     test_radio.status = RadioState.PLAYING
     test_radio.current_song = Song(title="Track", path="http://t", duration=200)
-    assert test_radio.command_service.seek(user, "01:90").success is False
-    assert test_radio.command_service.seek(user, "01:-10").success is False
-    assert test_radio.command_service.seek(user, "01:30").success is True
+    assert cs.seek(user, "01:90").success is False
+    assert cs.seek(user, "01:-10").success is False
+    assert cs.seek(user, "01:30").success is True
 
     # SeekModal delegates to CommandService.seek
-    test_radio.command_service.seek = MagicMock(return_value=MagicMock(feedback="OK"))
-    seek_modal = SeekModal(test_radio)
+    cs.seek = MagicMock(return_value=MagicMock(feedback="OK"))
+    seek_modal = SeekModal(test_radio, command_service=cs)
     seek_modal.timestamp_input = MagicMock(value="01:15")
     interaction = AsyncMock()
     interaction.response.is_done = MagicMock(return_value=False)
     interaction.user = user
     await seek_modal.on_submit(interaction)
-    test_radio.command_service.seek.assert_called_once_with(user, "01:15")
+    cs.seek.assert_called_once_with(user, "01:15")
 
     # VolumeModal delegates valid integer to CommandService.volume
-    test_radio.command_service.volume = MagicMock(return_value=MagicMock(feedback="Vol OK"))
-    vol_modal = VolumeModal(test_radio)
+    cs.volume = MagicMock(return_value=MagicMock(feedback="Vol OK"))
+    vol_modal = VolumeModal(test_radio, command_service=cs)
     vol_modal.volume_input = MagicMock(value="65")
     await vol_modal.on_submit(interaction)
-    test_radio.command_service.volume.assert_called_once_with(user, 65)
+    cs.volume.assert_called_once_with(user, 65)
 
     # enqueue_songs joins voice if needed and enqueues cloned tracks
+    cs_real = CommandService(test_radio)
     test_radio.voice_channel_id = None
-    res_no_voice = test_radio.command_service.enqueue_songs(MockMember(id=502, voice_channel=None), [Song(title="A", path="http://a")])
+    res_no_voice = cs_real.enqueue_songs(MockMember(id=502, voice_channel=None), [Song(title="A", path="http://a")])
     assert res_no_voice.success is False
 
     songs = [Song(title="Fav", path="http://fav")]
-    res_ok = test_radio.command_service.enqueue_songs(user, songs)
+    res_ok = cs_real.enqueue_songs(user, songs)
     assert res_ok.success is True
     await asyncio.sleep(0.02)
     assert len(test_radio.queue) == 1
     assert test_radio.queue[0] is not songs[0]
 
     # clear_history requires admin
-    assert test_radio.command_service.clear_history(user).success is False
-    assert test_radio.command_service.clear_history(admin).success is True
+    assert cs_real.clear_history(user).success is False
+    assert cs_real.clear_history(admin).success is True
 
 
 @pytest.mark.asyncio
@@ -649,6 +658,198 @@ async def test_radiobot_initializes_with_voice_only_member_cache(mock_config, tm
         assert bot._connection.member_cache_flags.joined is False
     finally:
         await bot.close()
+
+
+def test_audio_source_caps_bitrate_to_voice_channel_limit(test_radio):
+    test_radio.config.defaults["audio_bitrate"] = "320k"
+    test_radio.voice = MagicMock()
+    test_radio.voice.channel = MagicMock(bitrate=96000)
+    factory = AudioSourceFactory(test_radio.config, test_radio)
+
+    with patch("discord.FFmpegOpusAudio") as mock_ffmpeg:
+        factory.create_ffmpeg_source("data/cache/track.opus")
+        assert mock_ffmpeg.call_args[1]["bitrate"] == 96
+
+        test_radio.voice.channel.bitrate = 64000
+        factory.create_ffmpeg_source("data/cache/track.opus")
+        assert mock_ffmpeg.call_args[1]["bitrate"] == 64
+
+        test_radio.voice.channel.bitrate = 256000
+        test_radio.config.defaults["audio_bitrate"] = "128k"
+        factory.create_ffmpeg_source("data/cache/track.opus")
+        assert mock_ffmpeg.call_args[1]["bitrate"] == 128
+
+
+@pytest.mark.asyncio
+async def test_ui_manager_presence_schedule_does_not_block_render_lock(test_radio):
+    bot = MagicMock()
+    bot.is_closed.return_value = False
+    bot.user = MagicMock(id=999)
+    channel = MagicMock()
+    station_msg = AsyncMock(id=111, author=bot.user)
+    player_msg = AsyncMock(id=222, author=bot.user)
+    channel.send = AsyncMock(side_effect=[station_msg, player_msg])
+    bot.get_channel.return_value = channel
+    bot.get_guild.return_value = None
+
+    ui = UIManager(bot, test_radio.config, test_radio)
+    test_radio.voice_channel_id = 333
+    test_radio.status = RadioState.PLAYING
+    song = Song(title="Fast Track", path="http://fast.mp3", duration=120)
+
+    presence_started = asyncio.Event()
+    release_presence = asyncio.Event()
+
+    async def slow_presence(*args, **kwargs):
+        presence_started.set()
+        await release_presence.wait()
+
+    with patch.object(ui.presence, "update", side_effect=slow_presence):
+        await asyncio.wait_for(ui.update_now_playing(song), timeout=0.5)
+        await asyncio.wait_for(presence_started.wait(), timeout=0.5)
+        assert not ui._ui_lock.locked()
+        release_presence.set()
+        if ui.presence._presence_task:
+            await ui.presence._presence_task
+
+
+@pytest.mark.asyncio
+async def test_command_service_clear_cache_async(test_radio):
+    user = MockMember(id=601, is_admin=False)
+    admin = MockMember(id=602, is_admin=True)
+    cs = CommandService(test_radio)
+
+    res_denied = await cs.clear_cache_async(user)
+    assert res_denied.success is False
+
+    test_radio.clear_cache_async = AsyncMock(return_value=4)
+    res_ok = await cs.clear_cache_async(admin)
+    assert res_ok.success is True
+    assert "4 files removed" in res_ok.feedback
+    test_radio.clear_cache_async.assert_awaited_once()
+
+
+def test_ffmpeg_stderr_ring_buffer_and_cache_repo_error_logging(test_db, caplog):
+    buf = _StderrRingBuffer(max_lines=2)
+    buf.write(b"line one\nline ")
+    buf.write(b"two\nline three\n")
+    assert buf.get_tail() == "line two | line three"
+
+    cache_repo = CacheRepository(test_db._pool)
+    with (
+        patch.object(test_db._pool, "get_connection", side_effect=RuntimeError("db read boom")),
+        caplog.at_level(logging.ERROR, logger="RadioBot"),
+    ):
+        assert cache_repo.get("http://broken") is None
+    assert any("Cache get error for http://broken" in rec.message for rec in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_ytdlp_subprocess_skips_malformed_json_lines_without_dropping_valid(caplog):
+    backend = YTDLPSubprocessBackend(["yt-dlp"], [])
+    stdout_payload = b'WARNING: transient glitch\n{"title": "Valid Track", "id": "abc"}\n'
+
+    proc = AsyncMock()
+    proc.returncode = 0
+    proc.communicate.return_value = (stdout_payload, b"")
+
+    with (
+        patch("asyncio.create_subprocess_exec", return_value=proc),
+        caplog.at_level(logging.WARNING, logger="RadioBot"),
+    ):
+        items = await backend.search("test query", limit=1)
+
+    assert items is not None
+    assert len(items) == 1
+    assert items[0]["title"] == "Valid Track"
+    assert any("Skipping malformed JSON line" in rec.message for rec in caplog.records)
+
+
+def test_fail_fast_providers_dispatch_models_and_feedback(mock_config, test_db, test_radio, caplog):
+    # 1. Explicit missing ytdlp_path raises FileNotFoundError immediately
+    with pytest.raises(FileNotFoundError, match="yt-dlp executable"):
+        YTDLPProvider(ytdlp_path="/nonexistent/custom-yt-dlp")
+
+    mock_config.ytdlp_path = "/nonexistent/custom-yt-dlp"
+    with pytest.raises(FileNotFoundError, match="yt-dlp executable"):
+        CacheService(mock_config, test_db)
+
+    # 2. Invalid dispatch payloads raise TypeError instead of silently dropping actions
+    with pytest.raises(TypeError, match="ADD_EXT_LINK"):
+        test_radio.dispatch(RadioAction.ADD_EXT_LINK, 12345)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="MOVE_SONG"):
+        test_radio.dispatch(RadioAction.MOVE_SONG, (Song(path="http://a"), True))
+
+    # 3. Song.from_dict rejects missing path/url and UIManager rejects raw dicts
+    with pytest.raises(ValueError, match="non-empty 'path' or 'url'"):
+        Song.from_dict({"title": "Missing path"})
+
+    # 4. get_feedback warns on genuinely missing translation keys
+    with caplog.at_level(logging.WARNING, logger="RadioBot"):
+        get_feedback("definitely_missing_translation_key_xyz")
+    assert any("Missing translation key for feedback: definitely_missing_translation_key_xyz" in rec.message for rec in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_fail_fast_bot_setup_hook_and_open_pool_db_errors(mock_config, test_db, test_radio, tmp_path, monkeypatch, caplog):
+    monkeypatch.chdir(tmp_path)
+    mock_config.defaults["database_path"] = str(tmp_path / "bot_ff.db")
+    bot = RadioBot(mock_config, instance_name="ff")
+    try:
+        bot.load_extension = AsyncMock(side_effect=ImportError("broken cog module"))  # type: ignore[method-assign]
+        with pytest.raises(ImportError, match="broken cog module"):
+            await bot.setup_hook()
+    finally:
+        await bot.close()
+
+    # Open DB pool errors in FavoritesRepository & HistoryRepository propagate instead of returning False/[]
+    fav_repo = FavoritesRepository(test_db._pool)
+    hist_repo = HistoryRepository(test_db._pool)
+    with patch.object(test_db._pool, "get_connection", side_effect=RuntimeError("db locked")):
+        with pytest.raises(RuntimeError, match="db locked"):
+            fav_repo.get_all("user_1")
+        with pytest.raises(RuntimeError, match="db locked"):
+            hist_repo.add(Song(path="http://track.mp3"))
+
+    # Search subprocess non-zero exit without stdout items fails fast to error_generic in SearchModal
+    proc = AsyncMock()
+    proc.returncode = 2
+    proc.communicate.return_value = (b"", b"ERROR: unrecognized option")
+    backend = YTDLPSubprocessBackend(["yt-dlp"], [])
+    with patch("asyncio.create_subprocess_exec", return_value=proc):
+        assert await backend.search("lofi") is None
+
+    broken_provider = YTDLPProvider(use_subprocess=True)
+    try:
+        with (
+            patch.object(broken_provider._subprocess_backend, "search", new=AsyncMock(return_value=None)),
+            pytest.raises(RuntimeError, match="search failed"),
+        ):
+            await broken_provider.search("lofi")
+
+        test_radio.providers = [broken_provider]
+        modal = SearchModal(test_radio)
+        modal.query_input._value = "lofi"
+        interaction = MagicMock()
+        interaction.user = MockMember()
+        interaction.client = MagicMock(user=MagicMock(id=999))
+        interaction.message = None
+        interaction.response = MagicMock()
+        interaction.response.defer = AsyncMock()
+        status_msg = MagicMock()
+        status_msg.delete = AsyncMock()
+        interaction.followup = MagicMock()
+        interaction.followup.send = AsyncMock(side_effect=[status_msg, None])
+
+        with patch.object(broken_provider._subprocess_backend, "search", new=AsyncMock(return_value=None)):
+            await modal.on_submit(interaction)
+        assert get_feedback("error_generic") in str(interaction.followup.send.await_args_list[-1])
+    finally:
+        broken_provider.close()
+
+    ui = UIManager(MagicMock(), test_radio.config, test_radio)
+    with pytest.raises(TypeError, match="expects Song"):
+        await ui.update_now_playing({"title": "Raw Dict"})  # type: ignore[arg-type]
 
 
 

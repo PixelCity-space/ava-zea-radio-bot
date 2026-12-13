@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Callable
 from typing import Any
 
 import discord
@@ -8,10 +9,16 @@ from utils.logger import log
 _pending_delete_tasks: set[asyncio.Task] = set()
 
 
-def schedule_delete(item: discord.Message | discord.Interaction | None, delay: float = 20.0) -> asyncio.Task | None:
+def schedule_delete(
+    item: discord.Message | discord.Interaction | None,
+    delay: float = 20.0,
+    task_creator: Callable[..., asyncio.Task] | None = None,
+) -> asyncio.Task | None:
     """Schedules delayed_delete while retaining a strong task reference until completion."""
     if not item:
         return None
+    if task_creator is not None:
+        return task_creator(delayed_delete(item, delay), name="scheduled_delete")
     task = asyncio.create_task(delayed_delete(item, delay))
     _pending_delete_tasks.add(task)
 
@@ -34,14 +41,14 @@ async def delayed_delete(item: discord.Message | discord.Interaction | None, del
     try:
         if isinstance(item, discord.Interaction):
             await item.delete_original_response()
-        elif isinstance(item, discord.Message):
+        elif isinstance(item, discord.Message) or hasattr(item, "delete"):
             await item.delete()
     except discord.NotFound:
         pass
     except discord.Forbidden as e:
         log.warning(f"[UI] Missing permission to delete message/interaction: {e}")
     except Exception as e:
-        log.debug(f"[UI] Delayed delete failed: {e}")
+        log.warning(f"[UI] Delayed delete failed: {e}", exc_info=True)
 
 async def respond(interaction: discord.Interaction, content=None, embed=None, view=None, ephemeral=True, delete_after: float | None = None):
     """
@@ -97,7 +104,7 @@ async def safe_delete_message(message: discord.Message | None):
     except discord.Forbidden as e:
         log.warning(f"[UI] Missing permission to delete message {getattr(message, 'id', '?')}: {e}")
     except Exception as e:
-        log.debug(f"[UI] Failed to delete message {getattr(message, 'id', '?')}: {e}")
+        log.warning(f"[UI] Failed to delete message {getattr(message, 'id', '?')}: {e}", exc_info=True)
 
 async def safe_fetch_message(channel, message_id: int | None):
     if not message_id:
@@ -110,5 +117,5 @@ async def safe_fetch_message(channel, message_id: int | None):
         log.warning(f"[UI] Missing permission to fetch message {message_id}: {e}")
         return None
     except Exception as e:
-        log.debug(f"[UI] Failed to fetch message {message_id}: {e}")
+        log.warning(f"[UI] Failed to fetch message {message_id}: {e}", exc_info=True)
         return None

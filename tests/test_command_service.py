@@ -1,10 +1,11 @@
 from core.actions import RadioState
 from core.models import Song
+from services.command_service import CommandService
 from tests.conftest import MockMember, MockRole, MockVoiceChannel
 
 
 def test_command_service_voice_permissions(test_radio):
-    cs = test_radio.command_service
+    cs = CommandService(test_radio)
     vc1 = MockVoiceChannel(id=10, name="VC 1")
     vc2 = MockVoiceChannel(id=20, name="VC 2")
 
@@ -56,7 +57,7 @@ def test_command_service_voice_permissions(test_radio):
     assert test_radio.can_interact(plain_user) is False
 
 def test_command_service_volume_limits(test_radio):
-    cs = test_radio.command_service
+    cs = CommandService(test_radio)
     admin_user = MockMember(id=99, is_admin=True)
 
     res_valid = cs.volume(admin_user, 75)

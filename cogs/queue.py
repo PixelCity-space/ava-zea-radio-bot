@@ -23,17 +23,17 @@ class QueueCog(BaseRadioCog):
 
     @app_commands.command(name="loop", description="Toggle single track loop mode")
     async def loop(self, interaction: discord.Interaction):
-        res = self.radio.command_service.loop(interaction.user)
+        res = self.command_service.loop(interaction.user)
         await respond(interaction, res.feedback, delete_after=self.radio.config.notification_timeout)
 
     @app_commands.command(name="loopq", description="Toggle full queue loop mode")
     async def loopq(self, interaction: discord.Interaction):
-        res = self.radio.command_service.loop_queue(interaction.user)
+        res = self.command_service.loop_queue(interaction.user)
         await respond(interaction, res.feedback, delete_after=self.radio.config.notification_timeout)
 
     @app_commands.command(name="shuffle", description="Randomize the upcoming queue order")
     async def shuffle(self, interaction: discord.Interaction):
-        res = self.radio.command_service.shuffle(interaction.user)
+        res = self.command_service.shuffle(interaction.user)
         await respond(interaction, res.feedback, delete_after=self.radio.config.notification_timeout)
 
 async def setup(bot):

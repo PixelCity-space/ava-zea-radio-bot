@@ -1,8 +1,10 @@
 import asyncio
 import os
 import re
+import threading
+from collections import deque
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import discord
 
@@ -13,6 +15,39 @@ from utils.logger import log
 if TYPE_CHECKING:
     from core.state import RadioManager
 
+
+class _StderrRingBuffer:
+    """Thread-safe bounded line buffer capturing FFmpeg stderr via discord.py's pipe reader."""
+
+    def __init__(self, max_lines: int = 25):
+        self._lines: deque[str] = deque(maxlen=max_lines)
+        self._partial = ""
+        self._lock = threading.Lock()
+
+    def write(self, data: bytes) -> int:
+        if not data:
+            return 0
+        text = data.decode(errors="replace")
+        with self._lock:
+            parts = (self._partial + text).splitlines(keepends=True)
+            self._partial = ""
+            for part in parts:
+                if part.endswith(("\n", "\r")):
+                    stripped = part.strip()
+                    if stripped:
+                        self._lines.append(stripped)
+                else:
+                    self._partial = part
+        return len(data)
+
+    def get_tail(self) -> str:
+        with self._lock:
+            lines = list(self._lines)
+            if self._partial.strip():
+                lines.append(self._partial.strip())
+        return " | ".join(lines)
+
+
 class AudioSourceFactory:
     """Handles audio stream resolution, local cache retrieval, and FFmpeg audio source generation."""
     
@@ -22,12 +57,12 @@ class AudioSourceFactory:
 
     async def resolve_source(self, song: Song, update_ui_callback: Callable | None = None) -> str | None:
         """Resolves the audio source path or stream URL for a given song."""
-        if os.path.exists(song.path):
+        if await asyncio.to_thread(os.path.exists, song.path):
             log.debug(f"[PLAYER] Using local file source for: {song.title or song.path}")
             return song.path
 
-        if self.radio.is_cached(song):
-            cache_path = self.radio.get_cache_path(song)
+        if await asyncio.to_thread(self.radio.is_cached, song):
+            cache_path = await asyncio.to_thread(self.radio.get_cache_path, song)
             log.debug(f"[PLAYER] Using cached file source for: {song.title or song.path} -> {cache_path}")
             return cache_path
 
@@ -42,8 +77,8 @@ class AudioSourceFactory:
             except TimeoutError:
                 log.warning(f"[PLAYER] Resolution timed out for: {song.title}")
 
-        if self.radio.is_cached(song):
-            cache_path = self.radio.get_cache_path(song)
+        if await asyncio.to_thread(self.radio.is_cached, song):
+            cache_path = await asyncio.to_thread(self.radio.get_cache_path, song)
             log.debug(f"[PLAYER] Using post-wait cached file for: {song.title or song.path} -> {cache_path}")
             return cache_path
 
@@ -55,7 +90,7 @@ class AudioSourceFactory:
                 resolved = await providers.resolve_any(source_path, self.radio.providers)
                 if resolved:
                     song.update(resolved)
-                    song.cache_to_db(self.radio.db)
+                    await asyncio.to_thread(song.cache_to_db, self.radio.db)
                 else:
                     log.warning(f"[PLAYER] Provider resolution returned None for: {source_path}")
             
@@ -106,21 +141,28 @@ class AudioSourceFactory:
         filter_arg = f'-filter:a "volume={safe_volume}" ' if abs(safe_volume - 1.0) > 1e-6 else ""
         options = f"-vn {filter_arg}-threads 2"
 
-        raw_bitrate = str(self.config.audio_bitrate or "128").strip().rstrip("kK")
-        try:
-            bitrate_kbps = max(16, int(raw_bitrate))
-        except ValueError:
-            bitrate_kbps = 128
+        raw_bitrate = str(self.config.audio_bitrate).strip().rstrip("kK")
+        bitrate_kbps = max(16, int(raw_bitrate))
+
+        voice = getattr(self.radio, "voice", None)
+        vc_channel = getattr(voice, "channel", None) if voice else None
+        channel_bps = getattr(vc_channel, "bitrate", None) if vc_channel else None
+        if isinstance(channel_bps, int) and channel_bps > 0:
+            bitrate_kbps = min(bitrate_kbps, max(16, channel_bps // 1000))
 
         log.debug(
             f"[PLAYER] Creating FFmpeg source for '{song.title if song else source_path}': "
             f"before_options={before_opts!r}, options={options!r}, bitrate={bitrate_kbps}k"
         )
 
-        return discord.FFmpegOpusAudio(
+        stderr_buf = _StderrRingBuffer()
+        source = discord.FFmpegOpusAudio(
             source_path,
             executable=self.config.ffmpeg_path,
             bitrate=bitrate_kbps,
+            stderr=cast(Any, stderr_buf),
             before_options=before_opts,
-            options=options
+            options=options,
         )
+        cast(Any, source)._stderr_buffer = stderr_buf
+        return source

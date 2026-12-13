@@ -16,6 +16,7 @@ from core.embed_state import EmbedStateManager
 from core.models import Song
 from core.state import RadioManager
 from providers.ytdlp_provider import YTDLPProvider
+from services.command_service import CommandService
 from services.player.audio_source import AudioSourceFactory
 from services.player.voice_manager import VoiceManager
 from tests.conftest import MockMember
@@ -40,12 +41,13 @@ async def test_scenario_01_prefix_trailing_spaces_and_casing(mock_config, test_d
     msg.author.bot = False
     msg.channel = mock_channel
     msg.content = "   !pLaY   https://youtube.com/watch?v=abc   "
-    radio.command_service.play = MagicMock(return_value=MagicMock(feedback="Playing"))
+    cs = CommandService(radio)
+    cs.play = MagicMock(return_value=MagicMock(feedback="Playing"))
 
-    await handle_prefix_commands(msg, radio)
+    await handle_prefix_commands(msg, radio, command_service=cs)
     # Stress test: Command with leading whitespace should be parsed, not discarded
-    assert radio.command_service.play.called, "Prefix command with leading whitespace was discarded!"
-    radio.command_service.play.assert_called_once_with(author, "https://youtube.com/watch?v=abc")
+    assert cs.play.called, "Prefix command with leading whitespace was discarded!"
+    cs.play.assert_called_once_with(author, "https://youtube.com/watch?v=abc")
 
 
 @pytest.mark.asyncio
@@ -60,9 +62,10 @@ async def test_scenario_02_prefix_seek_without_arguments(mock_config, test_db):
     msg.author.bot = False
     msg.channel = mock_channel
     msg.content = "!seek"
-    radio.command_service.seek = MagicMock()
+    cs = CommandService(radio)
+    cs.seek = MagicMock()
 
-    await handle_prefix_commands(msg, radio)
+    await handle_prefix_commands(msg, radio, command_service=cs)
     # Stress test: Running !seek without arguments should provide feedback rather than silently returning
     assert mock_channel.send.called, "!seek without arguments gave no feedback to the user!"
 
@@ -97,10 +100,11 @@ async def test_scenario_04_prefix_wrong_channel_ignored(mock_config, test_db):
     msg.author.bot = False
     msg.channel = mock_channel
     msg.content = "!play something"
-    radio.command_service.play = MagicMock()
+    cs = CommandService(radio)
+    cs.play = MagicMock()
 
-    await handle_prefix_commands(msg, radio)
-    radio.command_service.play.assert_not_called()
+    await handle_prefix_commands(msg, radio, command_service=cs)
+    cs.play.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -114,10 +118,11 @@ async def test_scenario_05_prefix_bot_author_ignored(mock_config, test_db):
     msg.author.bot = True  # Bot sender
     msg.channel = mock_channel
     msg.content = "!skip"
-    radio.command_service.skip = MagicMock()
+    cs = CommandService(radio)
+    cs.skip = MagicMock()
 
-    await handle_prefix_commands(msg, radio)
-    radio.command_service.skip.assert_not_called()
+    await handle_prefix_commands(msg, radio, command_service=cs)
+    cs.skip.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -126,7 +131,8 @@ async def test_scenario_06_prefix_rapid_spam_delayed_delete_tasks(mock_config, t
     radio = RadioManager(mock_config, test_db)
     mock_channel = AsyncMock()
     mock_channel.id = mock_config.radio_text_channel_id
-    radio.command_service.skip = MagicMock(return_value=MagicMock(feedback="Skipped"))
+    cs = CommandService(radio)
+    cs.skip = MagicMock(return_value=MagicMock(feedback="Skipped"))
 
     msgs = []
     for _ in range(5):
@@ -136,7 +142,7 @@ async def test_scenario_06_prefix_rapid_spam_delayed_delete_tasks(mock_config, t
         m.channel = mock_channel
         m.content = "!skip"
         msgs.append(m)
-        await handle_prefix_commands(m, radio)
+        await handle_prefix_commands(m, radio, command_service=cs)
 
     await asyncio.sleep(0.15)
     for m in msgs:
@@ -163,17 +169,19 @@ def test_scenario_08_embed_state_non_serializable_object(tmp_path):
     class UnserializableObject:
         pass
 
+    mgr.state["bad_key"] = UnserializableObject()
     try:
-        mgr.save_value("bad_key", UnserializableObject())
+        mgr.save()
     except TypeError:
-        pytest.fail("EmbedStateManager.save_value raised unhandled TypeError on non-serializable value!")
+        pytest.fail("EmbedStateManager.save raised unhandled TypeError on non-serializable value!")
 
 
-def test_scenario_09_embed_state_invalid_or_negative_message_id(tmp_path):
+@pytest.mark.asyncio
+async def test_scenario_09_embed_state_invalid_or_negative_message_id(tmp_path):
     """Scenario 09: Saving a negative message ID into embed state."""
     state_file = tmp_path / "state.json"
     mgr = EmbedStateManager(str(state_file))
-    mgr.save_message_id("station", -1)
+    await mgr.save_message_id_async("station", -1)
     loaded = mgr.load_message_id("station")
     # Stress test: Discord message snowflakes cannot be negative
     assert loaded is None or loaded > 0, f"EmbedStateManager accepted negative Discord snowflake ID: {loaded}!"
@@ -183,7 +191,8 @@ def test_scenario_10_embed_state_missing_parent_directory(tmp_path):
     """Scenario 10: Initializing with a deeply nested non-existent directory."""
     nested_file = tmp_path / "dir1" / "dir2" / "dir3" / "embed_state.json"
     mgr = EmbedStateManager(str(nested_file))
-    mgr.save_value("hello", "world")
+    mgr.state["hello"] = "world"
+    mgr.save()
     assert nested_file.exists()
 
 

@@ -36,11 +36,14 @@ class Song:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Song":
         """Factory method to create a Song object from a dictionary."""
+        raw_path = data.get("path") or data.get("url")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise ValueError(f"Song dictionary requires a non-empty 'path' or 'url', got: {data!r}")
         uploader = data.get("uploader") or data.get("artist") or data.get("channel")
         
         return cls(
             title=data.get("title"),
-            path=data.get("path") or data.get("url", ""),
+            path=raw_path,
             uploader=uploader,
             duration=max(0, int(data.get("duration") or 0)),
             thumbnail_url=data.get("thumbnail_url") or data.get("thumbnail"),

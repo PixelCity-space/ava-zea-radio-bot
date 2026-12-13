@@ -15,6 +15,9 @@ class BaseRadioCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.radio = bot.radio
+        if getattr(bot, "command_service", None) is None:
+            raise RuntimeError("RadioBot.command_service must be initialized before loading cogs.")
+        self.command_service = bot.command_service
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         """Ensures commands are executed in the designated radio text channel."""

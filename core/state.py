@@ -12,7 +12,6 @@ from core.models import Song
 from core.queue_manager import QueueManager
 from providers import get_providers
 from services.cache_service import CacheService
-from services.command_service import CommandService
 from services.favorites import FavoriteManager
 from services.history import HistoryManager
 from services.permissions import PermissionService
@@ -37,7 +36,6 @@ class RadioManager:
         self.history_manager = HistoryManager(self.db, max_size=config.history_limit)
         self.cache_service = CacheService(config, self.db)
         self.permission_service = PermissionService(config)
-        self.command_service = CommandService(self)
         self.resolver = TrackResolverService(self.db, self.providers)
         
         # Connection State
@@ -97,7 +95,10 @@ class RadioManager:
             for task in list(self._background_tasks):
                 if not task.done():
                     task.cancel()
-            await asyncio.gather(*self._background_tasks, return_exceptions=True)
+            results = await asyncio.gather(*self._background_tasks, return_exceptions=True)
+            for res in results:
+                if isinstance(res, BaseException) and not isinstance(res, asyncio.CancelledError):
+                    log.error(f"[RADIO] Background task failed during shutdown: {res}", exc_info=res)
             self._background_tasks.clear()
         
         # Close providers (thread pools) and database connection pool
@@ -106,7 +107,7 @@ class RadioManager:
                 provider.close()
         self.db.close()
 
-    # --- Queue & Navigation delegates (backward-compatible properties) ---
+    # --- Queue & Navigation read delegates ---
     @property
     def queue(self) -> list[Song]:
         return self.queue_manager.queue
@@ -118,10 +119,6 @@ class RadioManager:
     @property
     def future_queue(self) -> list[Song]:
         return self.queue_manager.future_queue
-
-    @future_queue.setter
-    def future_queue(self, value: list[Song]):
-        self.queue_manager.future_queue = value
 
     @property
     def is_navigating(self) -> bool:
@@ -135,25 +132,13 @@ class RadioManager:
     def history_ptr(self) -> int:
         return self.queue_manager.history_ptr
 
-    @history_ptr.setter
-    def history_ptr(self, value: int):
-        self.queue_manager.history_ptr = value
-
     @property
     def loop_mode(self) -> bool:
         return self.queue_manager.loop_mode
 
-    @loop_mode.setter
-    def loop_mode(self, value: bool):
-        self.queue_manager.loop_mode = value
-
     @property
     def loop_queue_mode(self) -> bool:
         return self.queue_manager.loop_queue_mode
-
-    @loop_queue_mode.setter
-    def loop_queue_mode(self, value: bool):
-        self.queue_manager.loop_queue_mode = value
 
     @property
     def elapsed_seconds(self) -> float:
@@ -231,39 +216,48 @@ class RadioManager:
     def _handle_state_action(self, action: RadioAction, data: RadioActionData, user: discord.Member | discord.User | None = None) -> bool:
         """Handles non-audio state, queue, and database actions directly in RadioManager."""
         if action == RadioAction.ADD_EXT_LINK:
-            if isinstance(data, str):
-                self.create_task(self._add_external_link(data, user=user or self.last_user), name="add_ext_link")
+            if not isinstance(data, str):
+                raise TypeError(f"ADD_EXT_LINK expects str payload, got {type(data).__name__}")
+            self.create_task(self._add_external_link(data, user=user or self.last_user), name="add_ext_link")
             return True
         if action == RadioAction.ADD_SONGS:
-            if isinstance(data, list):
-                self.create_task(self._add_songs(data, user=user or self.last_user), name="add_songs")
+            if not isinstance(data, list):
+                raise TypeError(f"ADD_SONGS expects list[Song] payload, got {type(data).__name__}")
+            self.create_task(self._add_songs(data, user=user or self.last_user), name="add_songs")
             return True
         if action == RadioAction.REMOVE_FROM_QUEUE:
-            if isinstance(data, Song):
-                self.queue_manager.remove(data)
-                self._notify_state_change()
+            if not isinstance(data, Song):
+                raise TypeError(f"REMOVE_FROM_QUEUE expects Song payload, got {type(data).__name__}")
+            self.queue_manager.remove(data)
+            self._notify_state_change()
             return True
         if action == RadioAction.CLEAR_QUEUE:
             self.queue_manager.clear()
             self._notify_state_change()
             return True
         if action == RadioAction.MOVE_SONG:
-            if isinstance(data, tuple) and len(data) == 2:
-                song, direction = data
-                if isinstance(song, Song) and isinstance(direction, int) and self.queue_manager.move(song, direction):
-                    self._notify_state_change()
+            if not (isinstance(data, tuple) and len(data) == 2):
+                raise TypeError(f"MOVE_SONG expects tuple[Song, int] payload, got {type(data).__name__}")
+            song, direction = data
+            if not isinstance(song, Song) or not isinstance(direction, int) or isinstance(direction, bool):
+                raise TypeError(f"MOVE_SONG expects (Song, int), got {data!r}")
+            if self.queue_manager.move(song, direction):
+                self._notify_state_change()
             return True
         if action == RadioAction.TOGGLE_FAVORITE:
-            if isinstance(data, tuple) and len(data) == 2:
-                user_id, fav_song = data
-                if isinstance(user_id, (int, str)) and isinstance(fav_song, Song):
-                    self.fav_manager.toggle_favorite(str(user_id), fav_song)
-                    self._notify_state_change()
+            if not (isinstance(data, tuple) and len(data) == 2):
+                raise TypeError(f"TOGGLE_FAVORITE expects tuple[int | str, Song] payload, got {type(data).__name__}")
+            user_id, fav_song = data
+            if not isinstance(user_id, (int, str)) or isinstance(user_id, bool) or not isinstance(fav_song, Song):
+                raise TypeError(f"TOGGLE_FAVORITE expects (int | str, Song), got {data!r}")
+            self.fav_manager.toggle_favorite(str(user_id), fav_song)
+            self._notify_state_change()
             return True
         if action == RadioAction.CLEAR_FAVORITES:
-            if isinstance(data, (int, str)):
-                self.fav_manager.clear_favorites(str(data))
-                self._notify_state_change()
+            if not isinstance(data, (int, str)) or isinstance(data, bool):
+                raise TypeError(f"CLEAR_FAVORITES expects int | str payload, got {type(data).__name__}")
+            self.fav_manager.clear_favorites(str(data))
+            self._notify_state_change()
             return True
         if action == RadioAction.CLEAR_HISTORY:
             self.history_manager.clear()
@@ -310,6 +304,7 @@ class RadioManager:
 
         song = await self.resolver.prepare_external_song(sanitized, user=user)
         if not song:
+            log.warning(f"[QUEUE] Failed to prepare track for query: {sanitized}")
             return
 
         self.queue.append(song)

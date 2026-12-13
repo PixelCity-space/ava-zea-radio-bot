@@ -16,8 +16,8 @@ from core.models import Song
 
 class Database:
     """
-    Backward-compatible facade composing the SQLite connection pool
-    and domain repositories (cache, history, favorites).
+    Facade composing the SQLite connection pool and domain repositories
+    (cache, history, favorites).
     """
 
     DEFAULT_MAX_HISTORY_ENTRIES = 1000
@@ -32,14 +32,6 @@ class Database:
         self.cache_repo = CacheRepository(self._pool)
         self.history_repo = HistoryRepository(self._pool, max_entries=self.DEFAULT_MAX_HISTORY_ENTRIES)
         self.favorites_repo = FavoritesRepository(self._pool)
-
-    @property
-    def MAX_HISTORY_ENTRIES(self) -> int:
-        return self.history_repo.max_entries
-
-    @MAX_HISTORY_ENTRIES.setter
-    def MAX_HISTORY_ENTRIES(self, value: int):
-        self.history_repo.max_entries = value
 
     @contextmanager
     def _get_connection(self) -> Generator[sqlite3.Connection, None, None]:
@@ -68,9 +60,6 @@ class Database:
 
     def update_cache_path(self, url: str, local_path: str):
         self.cache_repo.update_path(url, local_path)
-
-    def clear_cache_metadata(self):
-        self.cache_repo.clear_metadata()
 
     def get_all_cached_urls(self) -> list[str]:
         return self.cache_repo.get_all_cached_urls()
@@ -107,9 +96,6 @@ class Database:
 
     def get_history_latest(self, offset: int = 0) -> Song | None:
         return self.history_repo.get_latest(offset=offset)
-
-    def pop_history_latest(self) -> Song | None:
-        return self.history_repo.pop_latest()
 
     def get_history(self, limit: int | None = None) -> list[Song]:
         return self.history_repo.get_all(limit=limit)

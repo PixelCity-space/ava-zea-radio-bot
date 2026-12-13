@@ -1,5 +1,7 @@
 import json
+import logging
 import os
+import shutil
 from dataclasses import dataclass, field
 
 from dotenv import load_dotenv
@@ -68,6 +70,47 @@ class Config:
             raise ValueError(f"Configuration error: progress_update_seconds must be >= 1, got {self.progress_update_seconds}.")
         if self.max_cache_size_mb <= 0:
             raise ValueError(f"Configuration error: max_cache_size_mb must be > 0, got {self.max_cache_size_mb}.")
+
+        # 7. Log level validation
+        lvl = self.log_level
+        if not isinstance(lvl, str) or lvl.strip().upper() not in logging.getLevelNamesMapping():
+            raise ValueError(f"Configuration error: unknown log_level {lvl!r}.")
+
+        # 8. Audio bitrate validation
+        raw_bitrate = str(self.audio_bitrate).strip().rstrip("kK")
+        try:
+            bitrate_kbps = int(raw_bitrate)
+        except ValueError as e:
+            raise ValueError(f"Configuration error: invalid audio_bitrate {self.audio_bitrate!r}.") from e
+        if bitrate_kbps < 16:
+            raise ValueError(f"Configuration error: audio_bitrate must be >= 16k, got {self.audio_bitrate!r}.")
+
+        # 9. Theme hex colors validation (fail fast on malformed config.json theme)
+        theme_data = self.ui_settings.get("theme", {}) if isinstance(self.ui_settings, dict) else {}
+        if isinstance(theme_data, dict):
+            for key, val in theme_data.items():
+                if val is None:
+                    continue
+                if isinstance(val, bool):
+                    raise ValueError(f"Configuration error: theme.{key} cannot be bool ({val!r}).")
+                if not isinstance(val, int):
+                    try:
+                        int(str(val), 16)
+                    except ValueError as e:
+                        raise ValueError(
+                            f"Configuration error: invalid hex color {val!r} for theme.{key}."
+                        ) from e
+
+    def validate_runtime(self):
+        """Enforces strict runtime prerequisites required to boot the Discord bot."""
+        if self.guild_id <= 0:
+            raise ValueError("Configuration error: 'guild_id' (or GUILD_ID) must be configured (> 0) for bot startup.")
+        if self.radio_text_channel_id <= 0:
+            raise ValueError(
+                "Configuration error: 'radio_text_channel_id' (or RADIO_CHANNEL_ID) must be configured (> 0) for bot startup."
+            )
+        if not self.ffmpeg_path or (not shutil.which(self.ffmpeg_path) and not os.path.isfile(self.ffmpeg_path)):
+            raise ValueError(f"Runtime dependency error: ffmpeg executable not found at {self.ffmpeg_path!r}.")
 
     @property
     def embed_refresh_minutes(self): return self.timings.get("embed_refresh_minutes", 58)
@@ -149,29 +192,18 @@ def load_config(config_file: str = "config.json", instance_name: str = "") -> Co
     root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     config_dir = os.path.join(root_dir, "configs")
     
-    # env file logic: check configs/ directory first
+    # Load environment file strictly from configs/ (if present)
     env_name = f"{instance_name}.env" if instance_name else ".env"
     env_path = os.path.join(config_dir, env_name)
-    
-    # Fallback to root for backwards compatibility if not found in configs/
-    if not os.path.exists(env_path):
-        root_env = os.path.join(root_dir, env_name)
-        if os.path.exists(root_env):
-            env_path = root_env
-
     load_dotenv(env_path, override=True)
-    
-    # config file logic
+
+    # Resolve config path: explicit path (absolute or with directory separator) vs filename inside configs/
     if os.path.isabs(config_file):
         base_path = config_file
+    elif os.path.dirname(config_file):
+        base_path = os.path.join(root_dir, config_file)
     else:
-        # Check in configs/ folder first
         base_path = os.path.join(config_dir, config_file)
-        # Fallback to current folder if it doesn't exist in configs but exists in root
-        if not os.path.exists(base_path):
-            fallback_path = os.path.join(root_dir, config_file)
-            if os.path.exists(fallback_path):
-                base_path = fallback_path
 
     # Load configuration
     if not os.path.exists(base_path):

@@ -30,10 +30,6 @@ class HistoryManager:
         """Returns the history entry at the given offset (0 = latest) without deleting."""
         return self.db.get_history_latest(offset=offset)
 
-    def pop_latest(self) -> Song | None:
-        """Fetches and deletes the most recent history entry. (Legacy/Manual use)"""
-        return self.db.pop_history_latest()
-
     def has_items(self) -> bool:
         """O(1) check if history contains any items."""
         return self.db.has_history()

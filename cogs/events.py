@@ -41,6 +41,10 @@ class EventsCog(commands.Cog):
             f"opus_loaded={discord.opus.is_loaded()}, ffmpeg={self.config.ffmpeg_path}, ytdlp_mode={ytdlp_mode}"
         )
         log.info("------------------------")
+        if self.config.guild_id > 0 and self.bot.get_guild(self.config.guild_id) is None:
+            log.warning(f"[ENV] Configured guild {self.config.guild_id} was not found in bot guild cache.")
+        if self.config.radio_text_channel_id > 0 and self.bot.get_channel(self.config.radio_text_channel_id) is None:
+            log.warning(f"[ENV] Configured text channel {self.config.radio_text_channel_id} was not found in channel cache.")
 
         if self._ready_once:
             log.info("[GATEWAY] Reconnected (on_ready); skipping duplicate view/command sync.")
@@ -141,7 +145,11 @@ class EventsCog(commands.Cog):
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         """Delegates traditional prefix command handling."""
-        await handle_prefix_commands(message, self.radio)
+        await handle_prefix_commands(
+            message,
+            self.radio,
+            command_service=self.bot.command_service,
+        )
 
 async def setup(bot):
     await bot.add_cog(EventsCog(bot))

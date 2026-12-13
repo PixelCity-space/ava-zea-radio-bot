@@ -7,6 +7,7 @@ from cogs import COGS
 from core.actions import RadioState
 from core.state import RadioManager
 from services.audio_player import RadioPlayer
+from services.command_service import CommandService
 from ui.icons import Icons
 from ui.manager import UIManager
 from ui.theme import Theme
@@ -36,6 +37,7 @@ class RadioBot(commands.Bot):
 
         # Core State & Services
         self.radio = RadioManager(config, instance_name=instance_name)
+        self.command_service = CommandService(self.radio)
         
         # Clear ephemeral cache on startup if enabled
         if config.ephemeral_cache:
@@ -68,13 +70,14 @@ class RadioBot(commands.Bot):
         # 1. Clear old global commands from tree to avoid duplication/leakage across instances
         self.tree.clear_commands(guild=None)
 
-        # 2. Load all Cogs
+        # 2. Load all Cogs (fail fast if any extension is broken)
         for cog_ext in COGS:
             try:
                 await self.load_extension(cog_ext)
                 log.info(f"[EXTENSION] Loaded {cog_ext}")
             except Exception as e:
-                log.error(f"[EXTENSION] Failed to load {cog_ext}: {e}", exc_info=True)
+                log.critical(f"[EXTENSION] Failed to load {cog_ext}: {e}", exc_info=True)
+                raise
 
         # 3. Start background monitoring tasks
         if not self.radio.task:
@@ -128,7 +131,10 @@ class RadioBot(commands.Bot):
                 task.cancel()
         
         if self.bg_tasks:
-            await asyncio.gather(*self.bg_tasks, return_exceptions=True)
+            results = await asyncio.gather(*self.bg_tasks, return_exceptions=True)
+            for res in results:
+                if isinstance(res, BaseException) and not isinstance(res, asyncio.CancelledError):
+                    log.error(f"[SHUTDOWN] Background task exited with error: {res}", exc_info=res)
 
         if hasattr(self.radio, 'close'):
             await self.radio.close()

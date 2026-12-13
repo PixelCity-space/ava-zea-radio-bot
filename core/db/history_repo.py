@@ -14,6 +14,8 @@ class HistoryRepository:
         self._estimated_count: int | None = None
 
     def add(self, song: Song):
+        if self._pool.is_closed:
+            return
         try:
             with self._pool.get_connection() as conn:
                 cursor = conn.cursor()
@@ -58,6 +60,7 @@ class HistoryRepository:
                 self._has_history_cache = self.max_entries > 0
         except Exception as e:
             log.error(f"Error adding to history DB: {e}", exc_info=True)
+            raise
 
     def has_items(self) -> bool:
         if self._pool.is_closed:
@@ -73,9 +76,11 @@ class HistoryRepository:
                 return exists
         except Exception as e:
             log.error(f"Error checking has_history in DB: {e}", exc_info=True)
-            return False
+            raise
 
     def count(self) -> int:
+        if self._pool.is_closed:
+            return 0
         try:
             with self._pool.get_connection() as conn:
                 cursor = conn.cursor()
@@ -84,9 +89,11 @@ class HistoryRepository:
                 return row[0] if row else 0
         except Exception as e:
             log.error(f"Error checking get_history_count in DB: {e}", exc_info=True)
-            return 0
+            raise
 
     def increment_stat(self, key: str):
+        if self._pool.is_closed:
+            return
         try:
             with self._pool.get_connection() as conn:
                 conn.execute(
@@ -98,10 +105,11 @@ class HistoryRepository:
                 )
                 conn.commit()
         except Exception as e:
-            log.warning(f"Failed to increment system stat '{key}': {e}")
+            log.warning(f"Failed to increment system stat '{key}': {e}", exc_info=True)
+            raise
 
     def get_latest(self, offset: int = 0) -> Song | None:
-        if offset < 0:
+        if offset < 0 or self._pool.is_closed:
             return None
         try:
             with self._pool.get_connection() as conn:
@@ -111,30 +119,11 @@ class HistoryRepository:
                 return Song.from_dict(dict(row)) if row else None
         except Exception as e:
             log.error(f"Error getting history item from DB: {e}", exc_info=True)
-            return None
-
-    def pop_latest(self) -> Song | None:
-        try:
-            with self._pool.get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute("SELECT * FROM history ORDER BY id DESC LIMIT 1")
-                row = cursor.fetchone()
-                if row:
-                    song = Song.from_dict(dict(row))
-                    cursor.execute("DELETE FROM history WHERE id = ?", (row["id"],))
-                    conn.commit()
-                    self._has_history_cache = None
-                    if self._estimated_count is not None:
-                        self._estimated_count = max(0, self._estimated_count - 1)
-                    return song
-                self._has_history_cache = False
-                self._estimated_count = 0
-                return None
-        except Exception as e:
-            log.error(f"Error popping history from DB: {e}", exc_info=True)
-            return None
+            raise
 
     def get_all(self, limit: int | None = None) -> list[Song]:
+        if self._pool.is_closed:
+            return []
         try:
             with self._pool.get_connection() as conn:
                 cursor = conn.cursor()
@@ -145,9 +134,11 @@ class HistoryRepository:
                 return [Song.from_dict(dict(row)) for row in cursor.fetchall()]
         except Exception as e:
             log.error(f"Error getting history from DB: {e}", exc_info=True)
-            return []
+            raise
 
     def clear(self):
+        if self._pool.is_closed:
+            return
         try:
             with self._pool.get_connection() as conn:
                 conn.execute("DELETE FROM history")
@@ -156,4 +147,5 @@ class HistoryRepository:
                 self._estimated_count = 0
         except Exception as e:
             log.error(f"Error clearing history DB: {e}", exc_info=True)
+            raise
 

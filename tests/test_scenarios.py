@@ -20,6 +20,7 @@ from core.database import SQLiteConnectionPool
 from core.models import Song
 from providers.ytdlp_provider import YTDLPProvider
 from services.audio_player import RadioPlayer
+from services.command_service import CommandService
 from services.player import AudioSourceFactory, PrefetchService, VoiceManager
 from services.track_resolver import TrackResolverService
 from tests.conftest import MockMember
@@ -83,12 +84,12 @@ def test_scenario_05_direct_media_url_unsupported_host():
 def test_scenario_06_skip_on_empty_queue(test_radio):
     """Scenario 6: Skip triggered on an empty queue."""
     test_radio.status = RadioState.IDLE
-    test_radio.queue = []
-    test_radio.future_queue = []
+    test_radio.queue_manager.queue = []
+    test_radio.queue_manager.future_queue = []
     test_radio.is_navigating = False
 
     user = MockMember(id=101)
-    res = test_radio.command_service.skip(user)
+    res = CommandService(test_radio).skip(user)
 
     assert res.success is False
     assert test_radio.status == RadioState.IDLE
@@ -100,7 +101,7 @@ def test_scenario_07_back_with_empty_history(test_radio):
     assert not test_radio.has_history
 
     user = MockMember(id=101)
-    res = test_radio.command_service.back(user)
+    res = CommandService(test_radio).back(user)
 
     assert res.success is False
 
@@ -144,7 +145,7 @@ async def test_scenario_10_queue_loop_when_all_tracks_fail(test_radio):
         update_ui_callback=AsyncMock(),
         refresh_ui_callback=AsyncMock(),
     )
-    test_radio.loop_queue_mode = True
+    test_radio.queue_manager.loop_queue_mode = True
     test_radio.current_song = Song(title="Last Song", path="http://last.mp3")
     test_radio.queue = []  # Empty queue
     test_radio.is_navigating = False
@@ -455,7 +456,7 @@ def test_scenario_26_database_operation_after_pool_closed(test_db):
 
 def test_scenario_27_history_table_pruning_limit(test_db):
     """Scenario 27: History table exceeds maximum limit and purges oldest entry."""
-    test_db.MAX_HISTORY_ENTRIES = 3
+    test_db.history_repo.max_entries = 3
     for i in range(5):
         s = Song(title=f"Song {i}", path=f"http://song{i}.mp3")
         test_db.add_history(s)

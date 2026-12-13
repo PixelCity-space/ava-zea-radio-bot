@@ -1,4 +1,4 @@
-from ui.i18n import t
+from ui.i18n import has_translation, t
 from ui.icons import Icons
 from utils.logger import log
 
@@ -79,13 +79,11 @@ _FEEDBACK_ICON_ATTRS = {
 def get_feedback(key: str, **kwargs) -> str:
     """Returns a translated UI feedback string prefixed with its domain icon."""
     icon_attr = _FEEDBACK_ICON_ATTRS.get(key, "")
-    # Resolve from Icons dynamically so Icons.setup(config) updates take effect after import.
-    emoji = getattr(Icons, icon_attr, "") if icon_attr else ""
-    text = t(key, **kwargs)
-
-    if not text:
+    # Resolve from Icons dynamically without swallowing typos in _FEEDBACK_ICON_ATTRS.
+    emoji = getattr(Icons, icon_attr) if icon_attr else ""
+    if not has_translation(key):
         log.warning(f"[UI] Missing translation key for feedback: {key}")
-        return f"{emoji} {key}".strip()
+    text = t(key, **kwargs)
 
     return f"{emoji} {text}".strip()
 

@@ -15,6 +15,7 @@ class UIContext:
     bot: discord.Client | None = None
     config: Any | None = None
     update_callback: Callable | None = None
+    command_service: Any | None = None
 
     def get_guild(self) -> discord.Guild | None:
         """Safely fetches the configured guild from the bot client if available."""

@@ -26,8 +26,11 @@ class VoiceManager:
     async def ensure_voice(self) -> discord.VoiceClient | None:
         """Ensures the bot is connected to the correct voice channel."""
         async with self._voice_lock:
+            if not self.radio.voice_channel_id:
+                return None
             guild = self.bot.get_guild(self.config.guild_id)
-            if not guild or not self.radio.voice_channel_id:
+            if not guild:
+                log.warning(f"[VOICE] Target guild {self.config.guild_id} unavailable while connecting to channel {self.radio.voice_channel_id}")
                 return None
                 
             channel = cast(discord.VoiceChannel | None, guild.get_channel(self.radio.voice_channel_id))

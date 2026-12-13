@@ -50,6 +50,7 @@ class SearchModal(Modal):
         log.info(f"[SEARCH] User {interaction.user.name} searched for: {query}")
         
         results = []
+        had_failure = False
         search_coros = [
             provider.search(query, limit=self.radio.config.search_limit)
             for provider in self.radio.providers
@@ -59,14 +60,20 @@ class SearchModal(Modal):
             provider_batches = await asyncio.gather(*search_coros, return_exceptions=True)
             for batch in provider_batches:
                 if isinstance(batch, BaseException):
-                    log.warning(f"[SEARCH] Provider search failed: {batch}")
+                    had_failure = True
+                    log.error(f"[SEARCH] Provider search failed for '{query}': {batch}", exc_info=batch)
                     continue
                 results.extend([Song.from_dict(res) for res in batch])
 
         if not results:
-            log.info(f"[SEARCH] No results found for: {query}")
+            if had_failure:
+                log.error(f"[SEARCH] All search providers failed for query '{query}'.")
+                feedback_key = "error_generic"
+            else:
+                log.info(f"[SEARCH] No results found for: {query}")
+                feedback_key = "empty"
             await asyncio.gather(
-                interaction.followup.send(get_feedback("empty"), ephemeral=True),
+                interaction.followup.send(get_feedback(feedback_key), ephemeral=True),
                 safe_delete_message(msg),
             )
             return

@@ -53,10 +53,6 @@ class EmbedStateManager:
         self.state[state_key] = message_id
         return True
 
-    def save_message_id(self, key: str, message_id: int | None):
-        if self._apply_message_id(key, message_id):
-            self.save()
-
     async def save_message_id_async(self, key: str, message_id: int | None):
         if self._apply_message_id(key, message_id):
             await self.save_async()
@@ -70,20 +66,9 @@ class EmbedStateManager:
                 changed = True
         return changed
 
-    def clear_message_ids(self, *keys: str):
-        if self._apply_clear_message_ids(*keys):
-            self.save()
-
     async def clear_message_ids_async(self, *keys: str):
         if self._apply_clear_message_ids(*keys):
             await self.save_async()
 
     def load_message_id(self, key: str):
         return self.state.get(f"msg_{key}")
-
-    def save_value(self, key: str, value):
-        self.state[key] = value
-        self.save()
-
-    def load_value(self, key: str, default=None):
-        return self.state.get(key, default)

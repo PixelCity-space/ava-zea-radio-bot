@@ -43,7 +43,7 @@ class CacheRepository:
                     self._mem_put(url, data)
                     return dict(data)
         except Exception as e:
-            log.debug(f"Cache get error: {url}: {e}")
+            log.error(f"Cache get error for {url}: {e}", exc_info=True)
         return None
 
     def set(
@@ -55,6 +55,8 @@ class CacheRepository:
         thumbnail_url: str,
         local_path: str | None = None,
     ):
+        if self._pool.is_closed:
+            return
         try:
             now_iso = datetime.now().isoformat()
             with self._pool.get_connection() as conn:
@@ -81,8 +83,11 @@ class CacheRepository:
             )
         except Exception as e:
             log.error(f"Error setting cache for {url}: {e}", exc_info=True)
+            raise
 
     def update_path(self, url: str, local_path: str):
+        if self._pool.is_closed:
+            return
         try:
             now_iso = datetime.now().isoformat()
             with self._pool.get_connection() as conn:
@@ -98,8 +103,11 @@ class CacheRepository:
                     self._mem_cache.move_to_end(url)
         except Exception as e:
             log.error(f"Error updating cache path for {url}: {e}", exc_info=True)
+            raise
 
     def clear_metadata(self):
+        if self._pool.is_closed:
+            return
         try:
             with self._pool.get_connection() as conn:
                 conn.execute("DELETE FROM song_cache")
@@ -108,8 +116,11 @@ class CacheRepository:
                 self._mem_cache.clear()
         except Exception as e:
             log.error(f"Error clearing cache DB: {e}", exc_info=True)
+            raise
 
     def get_all_cached_urls(self) -> list[str]:
+        if self._pool.is_closed:
+            return []
         try:
             with self._pool.get_connection() as conn:
                 cursor = conn.cursor()
@@ -117,10 +128,10 @@ class CacheRepository:
                 return [row[0] for row in cursor.fetchall()]
         except Exception as e:
             log.error(f"Error fetching cached URLs: {e}", exc_info=True)
-            return []
+            raise
 
     def set_batch(self, songs_data: list[dict[str, Any]]):
-        if not songs_data:
+        if not songs_data or self._pool.is_closed:
             return
         try:
             now_iso = datetime.now().isoformat()
@@ -135,6 +146,7 @@ class CacheRepository:
             for d in songs_data:
                 url_val = d.get("url") or d.get("path")
                 if not isinstance(url_val, str) or not url_val:
+                    log.warning(f"[DB] Skipping malformed cache batch item without valid url/path: {d!r}")
                     continue
                 rows.append((
                     url_val,
@@ -170,8 +182,11 @@ class CacheRepository:
                 )
         except Exception as e:
             log.error(f"Error in set_cache_batch: {e}", exc_info=True)
+            raise
 
     def reset_local_paths(self):
+        if self._pool.is_closed:
+            return
         try:
             with self._pool.get_connection() as conn:
                 conn.execute("UPDATE song_cache SET local_path = NULL")
@@ -181,3 +196,4 @@ class CacheRepository:
                     entry["local_path"] = None
         except Exception as e:
             log.error(f"Error resetting local_path in cache DB: {e}", exc_info=True)
+            raise

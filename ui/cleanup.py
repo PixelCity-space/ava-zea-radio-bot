@@ -63,7 +63,7 @@ class ChannelCleaner:
                     try:
                         await channel.delete_messages(to_delete)
                     except Exception as bulk_err:
-                        log.debug(f"[UI] Bulk delete failed for {len(to_delete)} messages, falling back to single delete: {bulk_err}")
+                        log.warning(f"[UI] Bulk delete failed for {len(to_delete)} messages, falling back to single delete: {bulk_err}")
                         for msg in to_delete:
                             await safe_delete_message(msg)
                 else:

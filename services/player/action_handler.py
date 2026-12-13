@@ -161,7 +161,7 @@ class PlaybackActionHandler:
             return False
         if action == RadioAction.REPLAY:
             if self.radio.status == RadioState.PAUSED:
-                log.info("[PLAYER] Resuming playback.")
+                log.info(f"[PLAYER] Resuming playback at {int(self.radio.track_start_offset)}s.")
                 voice.resume()
                 self.radio.track_start_time = asyncio.get_event_loop().time()
                 self.radio.status = RadioState.PLAYING

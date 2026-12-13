@@ -1,6 +1,6 @@
 from ui.components.progress_bar import create_progress_bar
 from ui.feedback import get_feedback
-from ui.icons import Icons
+from ui.icons import DefaultConfig, Icons
 from ui.utils import format_duration, truncate
 
 
@@ -72,8 +72,6 @@ def test_get_feedback_success(test_radio):
 
 
 def test_get_feedback_uses_updated_icons_after_setup(test_radio):
-    from ui.icons import DefaultConfig
-
     custom_config = type(
         "CustomConfig",
         (),

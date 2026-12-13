@@ -1,7 +1,6 @@
 
 from discord.ui import ActionRow, Container, Separator, TextDisplay
 
-from core.models import Song
 from ui.components.list_controls import (
     ClearQueueButton,
     FavoriteListButton,
@@ -17,8 +16,7 @@ from ui.views.base import PaginatedView
 
 class FullQueueView(PaginatedView):
     def __init__(self, radio, page: int = 0, user=None):
-        queue = [Song.from_dict(r) if isinstance(r, dict) else r for r in radio.queue]
-        super().__init__(radio, queue, items_per_page=radio.config.queue_items_per_page, page=page)
+        super().__init__(radio, radio.queue, items_per_page=radio.config.queue_items_per_page, page=page)
         self.user = user
         container = Container(accent_color=Theme.PRIMARY)
         container.add_item(TextDisplay(f"### {get_feedback('queue_label')}"))

@@ -14,12 +14,14 @@ from ui.feedback import get_feedback
 from ui.i18n import t
 from ui.theme import Theme
 from ui.views.base import BaseView
+from utils.logger import log
 
 
 def _add_station_controls(container: Container, radio, context: UIContext | None, prefix: str, tail_button):
     """Populates shared voice-channel, language, UI-style, and library rows onto a station container."""
     guild = context.get_guild() if context else None
     if not guild:
+        log.warning(f"[UI] Station controls omitted for '{prefix}': guild unavailable in UIContext.")
         return
 
     afk_id = radio.config.afk_channel_id
